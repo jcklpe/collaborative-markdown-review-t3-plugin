@@ -1,4 +1,4 @@
-# Markdown review for T3 Code
+# Collaborative Markdown review for T3 Code
 <img src="docs/media/markdown-review-brandmark.png" alt="Markdown Review brandmark" width="220">
 
 Read a Markdown draft, discuss individual passages with your agent, and decide suggested edits without leaving T3 Code. When you post a comment, T3 adds the passage and your reply to the chat draft so the agent knows exactly what you mean.
