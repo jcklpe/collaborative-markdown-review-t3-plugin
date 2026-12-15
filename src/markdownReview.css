@@ -1,8 +1,8 @@
 .t3-markdown-review {
-  --review-remove-ink: #861c24;
-  --review-remove-paper: #fce4e6;
-  --review-add-ink: #185331;
-  --review-add-paper: #e3f6ea;
+  --review-remove-ink: #920f38;
+  --review-remove-paper: #ffe1ec;
+  --review-add-ink: #00604b;
+  --review-add-paper: #d6fbef;
   --review-highlight-bg: #f9edc7;
   --review-highlight-fg: #5e470e;
 }
