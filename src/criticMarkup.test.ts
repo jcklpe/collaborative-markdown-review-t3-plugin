@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { appendReviewComment, commentMarkup, commentThreads, parseMarks, previewMarkdown, resolveSuggestion, reviewEntries, uniquePassage } from "./criticMarkup.ts";
+import { appendReviewComment, commentMarkup, commentThreads, discussionComments, parseMarks, previewMarkdown, resolveSuggestion, reviewEntries, sourceAnchor, uniquePassage, withLocalDiscussions } from "./criticMarkup.ts";
 
 test("renders all marks and groups attributed replies on one source line", () => {
   const source = 'A {==span==}{author="Aslan">>First<<} {author="Agent">>Reply<<}\n{>>Other<<}\n{++new++} {--old--} {~~before~>after~~} {=+draft+=}';
@@ -80,4 +80,52 @@ test("suggestions and threads share document order and each suggestion accepts r
   const rendered = previewMarkdown(updated, parseMarks(updated), reviewed).markdown;
   assert.match(rendered, new RegExp(`data-t3-review-target="${suggestion.offset}" role="button" tabindex="0">new`));
   assert.match(rendered, new RegExp(`data-t3-review-target="${suggestion.offset}" role="button" tabindex="0">Comment 2`));
+});
+
+test("local replies and resolved state follow a suggestion when the source moves", () => {
+  const source = 'Tools are due {author="Codex"~~within a week~>Saturday~~}{author="Codex">>A specific return day.<<}.';
+  const [mark] = parseMarks(source);
+  assert.ok(mark);
+  const saved = {
+    id: "discussion",
+    quote: mark.text,
+    target: sourceAnchor(source, mark.start, mark.end, "mark"),
+    comments: [{ id: "comment", text: "Can we allow Monday returns?", date: "2026-12-14T21:11:00Z" }],
+    resolved: true,
+  };
+  const updated = "# Library\n\n" + source;
+  const marks = parseMarks(updated);
+  const { entries } = withLocalDiscussions(updated, marks, reviewEntries(updated, marks), [saved]);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0]?.suggestion?.text, "within a week");
+  assert.equal(entries[0]?.local?.resolved, true);
+  assert.deepEqual(discussionComments(entries[0]!).map((message) => message.text), [
+    "A specific return day.", "Can we allow Monday returns?",
+  ]);
+});
+
+test("read-only selection comments highlight an intact passage and retain detached history", () => {
+  const source = "The library lends tools every Saturday.";
+  const quote = "lends tools";
+  const offset = source.indexOf(quote);
+  const thread = {
+    id: "discussion", quote,
+    target: sourceAnchor(source, offset, offset + quote.length, "text"),
+    comments: [{ id: "comment", text: "Can visitors borrow tools?" }],
+    resolved: false,
+  };
+  const anchored = withLocalDiscussions(source, [], [], [thread]);
+  assert.equal(anchored.entries[0]?.offset, offset);
+  assert.match(previewMarkdown(source, anchored.marks, anchored.entries).markdown, /data-t3-review-target="12"[^>]*>lends tools/);
+  const changed = withLocalDiscussions("The library lends gardening tools every Saturday.", [], [], [thread]);
+  assert.equal(changed.entries[0]?.offset, -1);
+  assert.equal(changed.entries[0]?.local?.comments[0]?.text, "Can visitors borrow tools?");
+});
+
+test("writes a timestamped comment while keeping a local author optional", () => {
+  const stamp = "2026-12-14T21:11:00Z";
+  const [comment] = parseMarks(commentMarkup("Check the hours", "", stamp)!);
+  assert.equal(comment?.author, undefined);
+  assert.equal(comment?.date, stamp);
+  assert.equal(comment?.text, "Check the hours");
 });

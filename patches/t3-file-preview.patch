@@ -28,7 +28,6 @@ index 813cd375..0a3c1501 100644
          "relative flex min-h-0 min-w-0 shrink-0 bg-background",
          resizable ? "border-l border-border/60" : "flex-1",
 diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/components/files/FilePreviewPanel.tsx
-index 01001d15..8828a073 100644
 --- a/apps/web/src/components/files/FilePreviewPanel.tsx
 +++ b/apps/web/src/components/files/FilePreviewPanel.tsx
 @@ -110,6 +110,7 @@ import { FileExplorerPane } from "./FileExplorerPane";
@@ -63,7 +62,7 @@ index 01001d15..8828a073 100644
    const math = useClientSettings((settings) => settings.mathRenderingEnabled);
    const onTaskListChange = readOnly
      ? undefined
-@@ -1283,13 +1285,49 @@ function RenderedMarkdownSurface({
+@@ -1283,13 +1285,52 @@ function RenderedMarkdownSurface({
        };
 
    return (
@@ -76,6 +75,7 @@ index 01001d15..8828a073 100644
 -      onTaskListChange={onTaskListChange}
 +    <MarkdownReview
 +      source={contents}
++      documentId={JSON.stringify([environmentId, resolvePathLinkTarget(relativePath, cwd)])}
 +      readOnly={readOnly}
 +      onSave={(expected, next) => {
 +        const current = getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? contents;
@@ -90,7 +90,9 @@ index 01001d15..8828a073 100644
 +          filePath: relativePath,
 +          startLine,
 +          endLine,
-+          text,
++          text:
++            text +
++            "\n\nWhen writing CriticMarkup suggestions or replies, sign the mark with your actual provider and model in the author attribute. Keep replies on the same source line as the mark or preceding comment.",
 +          contents,
 +        });
 +        addReviewComment(composerDraftTarget, {
@@ -120,7 +122,7 @@ index 01001d15..8828a073 100644
      />
    );
  }
-@@ -2024,6 +2062,7 @@ function FilePreviewPanelContent({
+@@ -2024,6 +2065,7 @@ function FilePreviewPanelContent({
                  cwd={cwd}
                  relativePath={relativePath}
                  threadRef={threadRef}
@@ -128,6 +130,35 @@ index 01001d15..8828a073 100644
                  contents={file.data.contents}
                  // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
                  workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
+diff --git a/apps/web/src/lib/selectionActions.ts b/apps/web/src/lib/selectionActions.ts
+--- a/apps/web/src/lib/selectionActions.ts
++++ b/apps/web/src/lib/selectionActions.ts
+@@ -62,6 +62,7 @@
+   getActionElement,
+   restoreAfterScroll = false,
+   immediateMultiClick = false,
++  selectableAction,
+   onSelection,
+   onDismiss,
+ }: {
+@@ -73,6 +74,7 @@
+    * interval. The action must then sit clear of the spot where a following click lands.
+    */
+   immediateMultiClick?: boolean;
++  selectableAction?: (control: Element) => boolean;
+   onSelection: () => void;
+   onDismiss: (reason: "interaction" | "cancel") => void;
+ }) {
+@@ -136,7 +138,8 @@
+   const onSelectionStart = (event: PointerEvent) => {
+     if (!event.isPrimary) return;
+     const target = event.target as Element | null;
+-    if (target?.closest("button, [role=button]")) return;
++    const control = target?.closest("button, [role=button]");
++    if (control && !selectableAction?.(control)) return;
+     gestureActive = event.button === 0 && !event.defaultPrevented;
+     dismissed = !gestureActive;
+   };
 diff --git a/packages/shared/src/markdownHast.ts b/packages/shared/src/markdownHast.ts
 index e09ffca1..00bc3386 100644
 --- a/packages/shared/src/markdownHast.ts

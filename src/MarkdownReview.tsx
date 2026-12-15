@@ -1,18 +1,63 @@
-import { PanelRight } from "lucide-react";
+import * as Schema from "effect/Schema";
+import { CheckIcon, PanelRightIcon } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { readLocalStorageValue, useLocalStorage } from "~/hooks/useLocalStorage";
+import { Button } from "../ui/button";
 import {
-  appendReviewComment, commentMarkup, lineAt, parseMarks, previewMarkdown,
-  resolveSuggestion, reviewEntries, uniquePassage, type ReviewEntry,
+  appendReviewComment,
+  commentMarkup,
+  discussionComments,
+  lineAt,
+  parseMarks,
+  previewMarkdown,
+  resolveSuggestion,
+  reviewEntries,
+  sourceAnchor,
+  uniquePassage,
+  withLocalDiscussions,
+  type LocalDiscussion,
+  type ReviewEntry,
 } from "./criticMarkup";
 import { FileExplorerPane } from "./FileExplorerPane";
+import { MarkdownReviewSelection, reviewTarget } from "./MarkdownReviewSelection";
 import "./markdownReview.css";
 
 type Citation = { quote: string; text: string; startLine: number; endLine: number };
+const historySchema = Schema.Array(
+  Schema.Struct({
+    id: Schema.String,
+    quote: Schema.String,
+    target: Schema.optionalKey(
+      Schema.Struct({
+        kind: Schema.Literals(["mark", "text"]),
+        text: Schema.String,
+        before: Schema.String,
+        after: Schema.String,
+      }),
+    ),
+    comments: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        text: Schema.String,
+        author: Schema.optionalKey(Schema.String),
+        date: Schema.optionalKey(Schema.String),
+      }),
+    ),
+    resolved: Schema.Boolean,
+  }),
+);
+const emptyHistory: readonly LocalDiscussion[] = [];
 
 export function MarkdownReview({
-  source, readOnly, onSave, onCite, render,
+  source,
+  documentId,
+  readOnly,
+  onSave,
+  onCite,
+  render,
 }: {
   source: string;
+  documentId: string;
   readOnly: boolean;
   onSave: (expected: string, next: string) => boolean;
   onCite: (citation: Citation) => void;
@@ -23,15 +68,21 @@ export function MarkdownReview({
   const [selectedReview, setSelectedReview] = useState<{ offset: number }>();
   const pane = useRef<HTMLDivElement>(null);
   const paneHeader = useRef<HTMLLabelElement>(null);
-  const [draft, setDraft] = useState<{ quote: string; source: string; offset?: number }>();
-  const [text, setText] = useState("");
-  const [author, setAuthor] = useState("");
+  const [author, setAuthor] = useLocalStorage("markdownEditingT3Plugin.author", "", Schema.String);
   const [status, setStatus] = useState("");
-  const dialog = useRef<HTMLDialogElement>(null);
-  const surface = useRef<HTMLDivElement>(null);
+  const [surface, setSurface] = useState<HTMLDivElement | null>(null);
+  const historyKey = `markdownEditingT3Plugin.history.v1:${documentId}`;
+  const [history, setHistory] = useLocalStorage(historyKey, emptyHistory, historySchema);
   const marks = useMemo(() => parseMarks(source), [source]);
-  const entries = useMemo(() => reviewEntries(source, marks), [source, marks]);
-  const preview = useMemo(() => previewMarkdown(source, marks, entries), [source, marks, entries]);
+  const fileEntries = useMemo(() => reviewEntries(source, marks), [source, marks]);
+  const review = useMemo(
+    () => withLocalDiscussions(source, marks, fileEntries, history),
+    [source, marks, fileEntries, history],
+  );
+  const preview = useMemo(
+    () => previewMarkdown(source, review.marks, review.entries),
+    [source, review],
+  );
 
   useEffect(() => {
     if (!showReviewPane || !selectedReview) return;
@@ -43,83 +94,133 @@ export function MarkdownReview({
     card.focus({ preventScroll: true });
   }, [selectedReview, showReviewPane]);
 
-  useEffect(() => {
-    const modal = dialog.current;
-    if (draft && modal && !modal.open) modal.showModal();
-  }, [draft]);
-
-  function begin(quote: string, offset: number | undefined) {
-    setDraft({ quote, source, ...(offset === undefined ? {} : { offset }) });
-    setText("");
-    setStatus("");
-  }
-
-  function beginSelection() {
-    const selection = surface.current?.ownerDocument.getSelection();
-    if (!selection?.rangeCount || !surface.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) {
-      return;
-    }
-    const quote = selection.toString().trim();
-    if (!quote) return;
-    begin(quote, uniquePassage(source, quote, marks));
-    selection.removeAllRanges();
-  }
-
-  function openReview(target: EventTarget | null): boolean {
-    if (!(target instanceof Element)) return false;
-    const mark = target.closest<HTMLElement>("[data-t3-review-target]");
-    if (!mark || !surface.current?.contains(mark)) return false;
-    const offset = Number(mark.dataset.t3ReviewTarget);
-    if (!entries.some((entry) => entry.offset === offset)) return false;
+  function focusReview(offset: number) {
     setShowReviewPane(true);
     setSelectedReview({ offset });
+  }
+
+  function openReview(target: EventTarget | null) {
+    const offset = reviewTarget(target as Node | null);
+    if (offset === undefined || !review.entries.some((entry) => entry.offset === offset))
+      return false;
+    focusReview(offset);
     return true;
   }
 
-  function cite(quote: string, comment: string, offset: number | undefined, end = offset) {
+  function cite(quote: string, text: string, offset: number | undefined, end: number | undefined) {
     const startLine = offset === undefined ? 0 : lineAt(source, offset);
     const endLine = end === undefined ? startLine : lineAt(source, end);
-    onCite({ quote, text: comment, startLine, endLine });
-    setStatus("Added to the chat draft.");
+    onCite({ quote, text, startLine, endLine });
   }
 
-  function save() {
-    if (!draft || readOnly) return;
-    if (draft.source !== source) {
-      setStatus("The file changed. Select the passage again before saving.");
-      return;
-    }
-    const markup = commentMarkup(text, author.trim());
-    if (!markup || !author.trim()) {
-      setStatus("Enter an author and a single-line comment without CriticMarkup delimiters.");
-      return;
-    }
-    const start = draft.offset;
-    if (start === undefined) return;
-    const next = source.slice(0, start) + "{==" + draft.quote + "==}" + markup + source.slice(start + draft.quote.length);
-    if (!onSave(source, next)) {
-      setStatus("The file changed. Select the passage again before saving.");
-      return;
-    }
-    cite(draft.quote, text.trim(), start, start + draft.quote.length - 1);
-    setDraft(undefined);
-    setStatus("Added to the chat draft. File save queued.");
+  function localDiscussion(
+    entry: ReviewEntry | undefined,
+    quote: string,
+    start: number | undefined,
+  ): LocalDiscussion {
+    if (entry?.local) return entry.local;
+    const mark = entry?.anchor ?? entry?.comments[0];
+    const target = mark
+      ? sourceAnchor(source, mark.start, mark.end, "mark")
+      : start === undefined
+        ? undefined
+        : sourceAnchor(source, start, start + quote.length, "text");
+    return {
+      id: crypto.randomUUID(),
+      ...(target ? { target } : {}),
+      quote,
+      comments: [],
+      resolved: false,
+    };
   }
 
-  function postComment(entry: ReviewEntry, quote: string, comment: string, expected: string) {
-    if (source !== expected) return "The file changed. Review the current thread and edit your draft before posting.";
-    if (!readOnly) {
-      const markup = commentMarkup(comment, author.trim());
-      if (!markup || !author.trim()) return "Enter your name and a single-line comment without CriticMarkup delimiters.";
-      const next = appendReviewComment(source, entry, markup);
-      if (next === source || !onSave(source, next)) return "The file changed. Review the current thread and edit your draft before posting.";
+  function updateHistory(
+    thread: LocalDiscussion,
+    update: (current: LocalDiscussion) => LocalDiscussion,
+  ) {
+    setHistory((current) => {
+      const index = current.findIndex((item) => item.id === thread.id);
+      return index < 0
+        ? [...current, update(thread)]
+        : current.map((item, i) => (i === index ? update(item) : item));
+    });
+    return readLocalStorageValue(historyKey, emptyHistory, historySchema);
+  }
+
+  function postComment({
+    entry,
+    quote,
+    text,
+    source: expected,
+  }: {
+    entry?: ReviewEntry | undefined;
+    quote: string;
+    text: string;
+    source: string;
+  }): string | undefined {
+    if (source !== expected) return "The file changed. Review the passage and try again.";
+    if (entry?.local?.resolved) return "Reopen this discussion before replying.";
+    const authorName = author.trim();
+    const date = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+    const start = entry
+      ? entry.offset >= 0
+        ? entry.offset
+        : undefined
+      : uniquePassage(source, quote, review.marks);
+    const end =
+      entry?.anchor?.end ??
+      entry?.comments[0]?.end ??
+      (start === undefined ? undefined : start + quote.length);
+    const markup = commentMarkup(text, authorName, date);
+    const sourceEntry = entry && fileEntries.find((item) => item.offset === entry.offset);
+    const next =
+      readOnly || !markup || start === undefined
+        ? undefined
+        : sourceEntry
+          ? appendReviewComment(source, sourceEntry, markup)
+          : entry
+            ? undefined
+            : source.slice(0, start) +
+              "{==" +
+              quote +
+              "==}" +
+              markup +
+              source.slice(start + quote.length);
+
+    let focusOffset = start;
+    if (next !== undefined) {
+      if (next === source || !onSave(source, next))
+        return "The file changed. Review the passage and try again.";
+      setStatus("File save queued and citation added.");
+    } else {
+      const thread = localDiscussion(entry, quote, start);
+      const reply = {
+        id: crypto.randomUUID(),
+        text,
+        date,
+        ...(authorName ? { author: authorName } : {}),
+      };
+      const saved = updateHistory(thread, (current) => ({
+        ...current,
+        comments: [...current.comments, reply],
+      }));
+      const index = saved.findIndex(
+        (item) => item.id === thread.id && item.comments.some((comment) => comment.id === reply.id),
+      );
+      if (index < 0)
+        return "T3 couldn’t save the comment to review history. Your draft is still here.";
+      focusOffset ??= -index - 1;
+      setStatus("Saved to T3 review history and added to the chat draft.");
     }
-    const history = entry.comments.map((item) => `${item.author ?? "Unattributed"}: ${item.text}`);
-    const context = entry.suggestion?.replacement === undefined
-      ? history : [`Proposed replacement: ${entry.suggestion.replacement}`, ...history];
-    context.push(`${author.trim() || "Your comment"}: ${comment.trim()}`);
-    cite(quote, context.join("\n"), entry.offset, (entry.anchor?.end ?? entry.comments[0]?.end ?? entry.offset + 1) - 1);
-    if (!readOnly) setStatus("Added to the chat draft. File save queued.");
+
+    const context = entry
+      ? discussionComments(entry).map((item) => `${item.author ?? "You"}: ${item.text}`)
+      : [];
+    if (entry?.suggestion?.replacement !== undefined)
+      context.unshift(`Proposed replacement: ${entry.suggestion.replacement}`);
+    context.push(`${authorName || "Your comment"}: ${text}`);
+    cite(quote, context.join("\n"), start, end === undefined ? undefined : end - 1);
+    if (focusOffset !== undefined) focusReview(focusOffset);
     return undefined;
   }
 
@@ -131,86 +232,74 @@ export function MarkdownReview({
       return;
     }
     setSelectedReview(undefined);
-    setStatus(accept ? "Suggestion accepted." : "Suggestion rejected.");
+    setStatus(
+      accept ? "Suggestion accepted. File save queued." : "Suggestion rejected. File save queued.",
+    );
   }
 
-  const button = "rounded border px-2 py-1 text-xs disabled:opacity-50";
-  const field = "w-full rounded border bg-background p-2 text-sm";
+  function resolveDiscussion(entry: ReviewEntry, quote: string, resolved: boolean) {
+    const thread = localDiscussion(entry, quote, undefined);
+    const saved = updateHistory(thread, (current) => ({ ...current, resolved }));
+    if (!saved.some((item) => item.id === thread.id && item.resolved === resolved)) {
+      setStatus("T3 couldn’t save the discussion status.");
+      return;
+    }
+    setStatus(resolved ? "Discussion resolved." : "Discussion reopened.");
+    focusReview(entry.offset);
+  }
 
   return (
-    <section className="t3-markdown-review flex min-h-0 flex-1 flex-col" aria-label="Markdown review">
+    <section
+      className="t3-markdown-review flex min-h-0 flex-1 flex-col"
+      aria-label="Markdown review"
+    >
       <div className="flex shrink-0 items-center justify-end gap-2 border-b border-border/60 px-3 py-1">
-        {status && <span className="mr-auto text-xs" role="status">{status}</span>}
-        <button
-          type="button"
-          className="flex items-center gap-1.5 rounded px-2 py-1 text-xs hover:bg-muted aria-expanded:bg-muted"
+        {status && (
+          <span className="mr-auto text-xs" role="status">
+            {status}
+          </span>
+        )}
+        <Button
+          variant="ghost"
+          size="xs"
           aria-expanded={showReviewPane}
           aria-controls={showReviewPane ? paneId : undefined}
           onClick={() => setShowReviewPane(!showReviewPane)}
         >
-          <PanelRight className="size-3.5" aria-hidden="true" />
+          <PanelRightIcon aria-hidden="true" />
           Review
-        </button>
+        </Button>
       </div>
-      {draft && (
-        <dialog
-          ref={dialog}
-          aria-labelledby="markdown-review-dialog-title"
-          className="m-auto w-[min(32rem,calc(100%-2rem))] rounded-xl border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/40"
-          onCancel={() => setDraft(undefined)}
-        >
-          <form className="space-y-3 p-4" onSubmit={(event) => {
-            event.preventDefault();
-            if (!text.trim()) return;
-            const offset = draft.source === source ? draft.offset : undefined;
-            cite(draft.quote, text.trim(), offset, offset === undefined ? undefined : offset + draft.quote.length - 1);
-            setDraft(undefined);
-          }}>
-            <h2 id="markdown-review-dialog-title" className="text-sm font-medium">
-              Comment on selection
-            </h2>
-            <blockquote className="max-h-32 overflow-auto border-l pl-2 text-sm">{draft.quote}</blockquote>
-            <label className="block text-xs">Comment
-              <textarea className={field} autoFocus value={text} onChange={(event) => setText(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                    event.preventDefault();
-                    event.currentTarget.form?.requestSubmit();
-                  }
-                }}
-              />
-            </label>
-            {!readOnly && draft.offset !== undefined &&
-              <label className="block text-xs">Author for document saves<input className={field} value={author} onChange={(event) => setAuthor(event.target.value)} /></label>}
-            {status && <p className="text-xs" role="status">{status}</p>}
-            <div className="flex flex-wrap justify-end gap-2">
-              <button className={button} type="button" onClick={() => setDraft(undefined)}>Cancel</button>
-              {!readOnly && draft.offset !== undefined &&
-                <button className={button} type="button" disabled={!text.trim()} onClick={save}>Save to document</button>}
-              <button className={button + " bg-foreground text-background"} type="submit" disabled={!text.trim()}>
-                Add comment
-              </button>
-            </div>
-          </form>
-        </dialog>
-      )}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
           className="flex min-h-0 min-w-0 flex-1 flex-col"
-          ref={surface}
-          onPointerUp={(event) => { if (event.button === 0 && !draft) beginSelection(); }}
+          ref={setSurface}
           onClick={(event) => {
-            if (!draft && event.currentTarget.ownerDocument.getSelection()?.isCollapsed && openReview(event.target)) {
+            if (
+              event.currentTarget.ownerDocument.getSelection()?.isCollapsed &&
+              openReview(event.target)
+            ) {
               event.preventDefault();
             }
           }}
           onKeyDown={(event) => {
-            if (!draft && (event.key === "Enter" || event.key === " ") && openReview(event.target)) {
+            if ((event.key === "Enter" || event.key === " ") && openReview(event.target)) {
               event.preventDefault();
             }
           }}
-          onKeyUp={(event) => { if (event.key === "Shift" && !draft) beginSelection(); }}
-        >{render(preview)}</div>
+        >
+          {render(preview)}
+        </div>
+        <MarkdownReviewSelection
+          surface={surface}
+          source={source}
+          onPost={(selection) =>
+            postComment({
+              ...selection,
+              entry: review.entries.find((entry) => entry.offset === selection.target),
+            })
+          }
+        />
         {showReviewPane && (
           <FileExplorerPane
             resizable
@@ -221,25 +310,36 @@ export function MarkdownReview({
             resizeLabel="Resize document review"
           >
             <div id={paneId} ref={pane} className="min-h-0 min-w-0 flex-1 overflow-auto">
-              {!readOnly && entries.length > 0 && (
-                <label ref={paneHeader} className="sticky top-0 z-10 flex items-center gap-2 border-b border-border/60 bg-background px-3 py-2 text-xs">
+              {review.entries.length > 0 && (
+                <label
+                  ref={paneHeader}
+                  className="sticky top-0 z-10 flex items-center gap-2 border-b border-border/60 bg-background px-3 py-2 text-xs"
+                >
                   Your name
-                  <input className="min-w-0 flex-1 rounded-sm border px-2 py-1" autoComplete="name"
-                    value={author} onChange={(event) => setAuthor(event.target.value)} />
+                  <input
+                    className="min-w-0 flex-1 rounded-sm border border-input px-2 py-1"
+                    autoComplete="name"
+                    placeholder="Optional"
+                    value={author}
+                    onChange={(event) => setAuthor(event.target.value)}
+                  />
                 </label>
               )}
               <div className="space-y-3 p-3">
-                {entries.length === 0 && <p className="text-sm text-muted-foreground">No comments or suggested edits.</p>}
-                {entries.map((entry, index) => (
+                {review.entries.length === 0 && (
+                  <p className="text-sm text-muted-foreground">No comments or suggested edits.</p>
+                )}
+                {review.entries.map((entry, index) => (
                   <ReviewCard
-                    key={entry.offset}
+                    key={entry.offset < 0 ? entry.local?.id : entry.offset}
                     entry={entry}
                     number={index + 1}
                     source={source}
                     readOnly={readOnly}
                     selected={selectedReview?.offset === entry.offset}
-                    onPost={(quote, comment, expected) => postComment(entry, quote, comment, expected)}
+                    onPost={(quote, text, source) => postComment({ entry, quote, text, source })}
                     onDecision={(accept) => decide(entry, accept)}
+                    onResolve={(quote, resolved) => resolveDiscussion(entry, quote, resolved)}
                   />
                 ))}
               </div>
@@ -252,7 +352,14 @@ export function MarkdownReview({
 }
 
 function ReviewCard({
-  entry, number, source, readOnly, selected, onPost, onDecision,
+  entry,
+  number,
+  source,
+  readOnly,
+  selected,
+  onPost,
+  onDecision,
+  onResolve,
 }: {
   entry: ReviewEntry;
   number: number;
@@ -261,79 +368,244 @@ function ReviewCard({
   selected: boolean;
   onPost: (quote: string, text: string, expected: string) => string | undefined;
   onDecision: (accept: boolean) => void;
+  onResolve: (quote: string, resolved: boolean) => void;
 }) {
   const [draft, setDraft] = useState<{ text: string; source: string }>();
   const [error, setError] = useState<string>();
-  const { anchor, comments, suggestion, offset } = entry;
-  const line = lineAt(source, offset);
-  const quote = anchor?.text ?? source.split(/\r\n|\r|\n/)[line - 1]?.trim() ?? "";
+  const { anchor, suggestion, offset, local } = entry;
+  const line = offset < 0 ? undefined : lineAt(source, offset);
+  const quote =
+    anchor?.text ??
+    local?.quote ??
+    (line === undefined ? "" : (source.split(/\r\n|\r|\n/)[line - 1]?.trim() ?? ""));
   const title = suggestion ? "Suggested edit" : `Comment ${number}`;
-  const action = "min-h-6 rounded-sm border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50";
+  const label = line === undefined ? title : `${title} · Line ${line}`;
+  const messages = discussionComments(entry);
+  const rationale =
+    suggestion?.author && entry.comments[0]?.author === suggestion.author
+      ? messages.find((comment) => comment.id === `source-${entry.comments[0]?.start}`)
+      : undefined;
+  const replies = messages.filter((message) => message !== rationale);
 
   return (
     <article
-      aria-label={`${title}, line ${line}`}
-      className="space-y-3 rounded-sm border border-border bg-background p-3 text-sm outline-none data-[selected=true]:border-ring data-[selected=true]:ring-2 data-[selected=true]:ring-ring/45"
+      aria-label={label}
+      className="space-y-3 rounded-lg border border-border bg-background p-3 text-sm outline-none data-[selected=true]:border-ring data-[selected=true]:ring-2 data-[selected=true]:ring-ring/45"
       data-review-card={offset}
       data-selected={selected}
       tabIndex={-1}
     >
-      <h3 className="text-xs font-medium">{title} · Line {line}</h3>
-      {suggestion ? (
-        <div className="space-y-2">
-          <p className="text-xs text-muted-foreground">{suggestion.author ?? "Unattributed"}{suggestion.date ? ` · ${suggestion.date}` : ""}</p>
-          <p className="wrap-break-word">
-            {suggestion.kind !== "add" && <del data-t3-review-mark="deletion">{suggestion.text}</del>}
-            {suggestion.kind === "replace" && " "}
-            {suggestion.kind !== "delete" && <ins data-t3-review-mark="addition">{suggestion.replacement ?? suggestion.text}</ins>}
-          </p>
-          {!readOnly && <div className="flex flex-wrap gap-2">
-            <button className={action} type="button" onClick={() => onDecision(true)}>Accept</button>
-            <button className={action} type="button" onClick={() => onDecision(false)}>Reject</button>
-          </div>}
-        </div>
-      ) : anchor && <blockquote className="wrap-break-word border-l-2 border-border pl-2 text-muted-foreground">{quote}</blockquote>}
-      {comments.length > 0 && (
-        <ol className="space-y-3 border-t border-border/60 pt-3">
-          {comments.map((comment) => (
-            <li className="flex gap-2" key={comment.start}>
-              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium" aria-hidden="true">
-                {comment.author?.trim()[0]?.toUpperCase() ?? "?"}
-              </span>
-              <div className="min-w-0">
-                <p className="wrap-break-word text-xs font-medium">{comment.author ?? "Unattributed"}</p>
-                {comment.date && <p className="text-[11px] text-muted-foreground">{comment.date}</p>}
-                <p className="mt-1 wrap-break-word whitespace-pre-wrap">{comment.text}</p>
-              </div>
-            </li>
-          ))}
-        </ol>
-      )}
-      <form className="space-y-2" onSubmit={(event) => {
-        event.preventDefault();
-        if (!draft?.text.trim()) return;
-        const failure = onPost(quote, draft.text, draft.source);
-        setError(failure);
-        if (!failure) setDraft(undefined);
-      }}>
-        <label className="block space-y-1 text-xs">
-          <span>Comment</span>
-          <textarea
-            className="min-h-16 w-full rounded-sm border border-border bg-background p-2 text-sm"
-            value={draft?.text ?? ""}
-            onChange={(event) => {
-              setDraft({ text: event.target.value, source: error ? source : draft?.source ?? source });
-              setError(undefined);
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <h3 className="text-xs font-medium">{label}</h3>
+        <Button size="xs" variant="ghost-muted" onClick={() => onResolve(quote, !local?.resolved)}>
+          {local?.resolved ? (
+            "Reopen"
+          ) : (
+            <>
+              <CheckIcon aria-hidden="true" /> Resolve discussion
+            </>
+          )}
+        </Button>
+      </div>
+      {local?.resolved ? (
+        <p className="text-xs text-muted-foreground" role="status">
+          Discussion resolved
+        </p>
+      ) : (
+        <>
+          {line === undefined && local?.target && (
+            <p className="text-xs text-muted-foreground">Passage changed or moved.</p>
+          )}
+          {!suggestion && (anchor || local) && (
+            <blockquote className="wrap-break-word border-l-2 border-border pl-2 text-muted-foreground">
+              {quote}
+            </blockquote>
+          )}
+          <ol className="space-y-2.5">
+            {suggestion && (
+              <ReviewMessage author={suggestion.author} date={suggestion.date}>
+                <p className="wrap-break-word">
+                  {suggestion.kind !== "add" && (
+                    <del data-t3-review-mark="deletion">{suggestion.text}</del>
+                  )}
+                  {suggestion.kind === "replace" && " "}
+                  {suggestion.kind !== "delete" && (
+                    <ins data-t3-review-mark="addition">
+                      {suggestion.replacement ?? suggestion.text}
+                    </ins>
+                  )}
+                </p>
+                {rationale && (
+                  <div>
+                    {rationale.date && rationale.date !== suggestion.date && (
+                      <ReviewTimestamp value={rationale.date} />
+                    )}
+                    <p className="wrap-break-word whitespace-pre-wrap">{rationale.text}</p>
+                  </div>
+                )}
+                {!readOnly && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="xs" variant="outline" onClick={() => onDecision(true)}>
+                      Accept
+                    </Button>
+                    <Button size="xs" variant="outline" onClick={() => onDecision(false)}>
+                      Reject
+                    </Button>
+                  </div>
+                )}
+              </ReviewMessage>
+            )}
+            {replies.map((comment, index) => {
+              const previous = index > 0 ? replies[index - 1] : suggestion;
+              return (
+                <ReviewMessage
+                  key={comment.id}
+                  author={comment.author}
+                  date={comment.date}
+                  continuing={previous !== undefined && comment.author === previous.author}
+                >
+                  <p className="wrap-break-word whitespace-pre-wrap">{comment.text}</p>
+                </ReviewMessage>
+              );
+            })}
+          </ol>
+          <form
+            className="space-y-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!draft?.text.trim()) return;
+              const failure = onPost(quote, draft.text.trim(), draft.source);
+              setError(failure);
+              if (!failure) setDraft(undefined);
             }}
-          />
-        </label>
-        {error && <p role="status" className="text-xs">{error}</p>}
-        <div className="flex justify-end">
-          <button className={action + " bg-foreground text-background hover:bg-foreground/90"} type="submit" disabled={!draft?.text.trim()}>
-            {readOnly ? "Add comment to chat" : "Post comment"}
-          </button>
-        </div>
-      </form>
+          >
+            <textarea
+              aria-label="Reply to discussion"
+              placeholder="Reply…"
+              className="field-sizing-content min-h-14 w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring"
+              value={draft?.text ?? ""}
+              onChange={(event) => {
+                setDraft({
+                  text: event.target.value,
+                  source: error ? source : (draft?.source ?? source),
+                });
+                setError(undefined);
+              }}
+              onKeyDown={(event) => {
+                if (
+                  (event.metaKey || event.ctrlKey) &&
+                  event.key === "Enter" &&
+                  !event.nativeEvent.isComposing
+                ) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }}
+            />
+            {error && (
+              <p role="status" className="text-xs text-destructive">
+                {error}
+              </p>
+            )}
+            <div className="flex justify-end">
+              <Button size="xs" type="submit" disabled={!draft?.text.trim()}>
+                Post comment
+              </Button>
+            </div>
+          </form>
+        </>
+      )}
     </article>
+  );
+}
+
+function ReviewMessage({
+  author,
+  date,
+  continuing,
+  children,
+}: {
+  author: string | undefined;
+  date: string | undefined;
+  continuing?: boolean;
+  children: ReactNode;
+}) {
+  const name = author ?? "You";
+  return (
+    <li className="flex min-w-0 items-start gap-2">
+      {continuing ? (
+        <span className="w-7 shrink-0" aria-label={name} />
+      ) : (
+        <ReviewAvatar name={name} />
+      )}
+      <div className="min-w-0 space-y-1">
+        {(!continuing || date) && (
+          <div>
+            {!continuing && <p className="wrap-break-word text-xs font-medium leading-4">{name}</p>}
+            {date && <ReviewTimestamp value={date} />}
+          </div>
+        )}
+        {children}
+      </div>
+    </li>
+  );
+}
+
+function ReviewTimestamp({ value }: { value: string }) {
+  const timed = value.includes("T");
+  const date = new Date(timed ? value : value + "T00:00:00");
+  if (Number.isNaN(date.valueOf()))
+    return <p className="text-[11px] text-muted-foreground">{value}</p>;
+  const now = new Date();
+  const day =
+    date.toDateString() === now.toDateString()
+      ? "Today"
+      : date.toLocaleDateString(undefined, {
+          month: "short",
+          day: "numeric",
+          ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+        });
+  return (
+    <time
+      className="block text-[11px] leading-4 text-muted-foreground"
+      dateTime={value}
+      title={value}
+    >
+      {timed
+        ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) + " "
+        : ""}
+      {day}
+    </time>
+  );
+}
+
+function ReviewAvatar({ name }: { name: string }) {
+  const variant = /\b(?:claude|anthropic|haiku|sonnet|opus)\b/i.test(name)
+    ? "claude"
+    : /\b(?:codex|gpt|openai)\b/i.test(name)
+      ? "codex"
+      : /\b(?:agent|gemini|antigravity|opencode|hermes|deepseek|qwen)\b/i.test(name)
+        ? "agent"
+        : undefined;
+  return (
+    <span
+      className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-semibold"
+      data-review-avatar={variant}
+      aria-hidden="true"
+    >
+      {variant ? (
+        <span className="t3-review-robot">
+          <i />
+          <i />
+        </span>
+      ) : (
+        name
+          .trim()
+          .split(/\s+/)
+          .slice(0, 2)
+          .map((part) => part[0]?.toUpperCase())
+          .join("")
+      )}
+    </span>
   );
 }

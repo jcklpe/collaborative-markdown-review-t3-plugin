@@ -81,6 +81,24 @@ export type Suggestion = Mark & { kind: "add" | "delete" | "replace" };
 export type ReviewEntry = CommentThread & {
   offset: number;
   suggestion?: Suggestion;
+  local?: LocalDiscussion;
+};
+
+export type SourceAnchor = {
+  kind: "mark" | "text";
+  text: string;
+  before: string;
+  after: string;
+};
+
+export type ReviewComment = Pick<Mark, "author" | "date" | "text">;
+
+export type LocalDiscussion = {
+  id: string;
+  quote: string;
+  target?: SourceAnchor;
+  comments: ReadonlyArray<ReviewComment & { id: string }>;
+  resolved: boolean;
 };
 
 function isSuggestion(mark: Mark): mark is Suggestion {
@@ -104,6 +122,93 @@ export function reviewEntries(source: string, marks: Mark[]): ReviewEntry[] {
 export function appendReviewComment(source: string, entry: ReviewEntry, markup: string): string {
   const end = entry.comments.at(-1)?.end ?? entry.suggestion?.end;
   return end === undefined ? source : source.slice(0, end) + markup + source.slice(end);
+}
+
+export function sourceAnchor(
+  source: string,
+  offset: number,
+  end: number,
+  kind: SourceAnchor["kind"],
+): SourceAnchor {
+  return {
+    kind,
+    text: source.slice(offset, end),
+    before: source.slice(Math.max(0, offset - 32), offset),
+    after: source.slice(end, end + 32),
+  };
+}
+
+function locateAnchor(source: string, anchor: SourceAnchor): number | undefined {
+  if (!anchor.text) return undefined;
+  const first = source.indexOf(anchor.text);
+  if (first < 0) return undefined;
+  if (source.indexOf(anchor.text, first + 1) < 0) return first;
+
+  const context = anchor.before + anchor.text + anchor.after;
+  const match = source.indexOf(context);
+  if (match >= 0 && source.indexOf(context, match + 1) < 0) return match + anchor.before.length;
+  return undefined;
+}
+
+export function withLocalDiscussions(
+  source: string,
+  marks: Mark[],
+  entries: ReviewEntry[],
+  local: readonly LocalDiscussion[],
+) {
+  const discussions = new Map(entries.map((entry) => [entry.offset, entry]));
+  const previewMarks = [...marks];
+  for (const [index, thread] of local.entries()) {
+    const target = thread.target;
+    const offset = target ? locateAnchor(source, target) : undefined;
+    if (offset !== undefined && target) {
+      const current = discussions.get(offset);
+      if (
+        target.kind === "mark" &&
+        current &&
+        (current.anchor ?? current.comments[0])?.end === offset + target.text.length
+      ) {
+        discussions.set(offset, { ...current, local: thread });
+        continue;
+      }
+      if (target.kind === "text" && uniquePassage(source, target.text, previewMarks) === offset) {
+        const anchor: Mark = {
+          start: offset,
+          end: offset + target.text.length,
+          kind: "highlight",
+          text: target.text,
+        };
+        previewMarks.push(anchor);
+        discussions.set(offset, { offset, anchor, comments: [], local: thread });
+        continue;
+      }
+    }
+    // Keep a detached discussion readable when its passage changes or cannot be mapped to source.
+    discussions.set(-index - 1, { offset: -index - 1, comments: [], local: thread });
+  }
+  return {
+    marks: previewMarks.sort((a, b) => a.start - b.start),
+    entries: [...discussions.values()].sort(
+      (a, b) =>
+        (a.offset < 0 ? source.length - a.offset : a.offset) -
+        (b.offset < 0 ? source.length - b.offset : b.offset),
+    ),
+  };
+}
+
+export function discussionComments(entry: ReviewEntry): Array<ReviewComment & { id: string }> {
+  const comments = entry.comments.map(({ start, author, date, text }) => ({
+    id: `source-${start}`,
+    text,
+    ...(author ? { author } : {}),
+    ...(date ? { date } : {}),
+  }));
+  for (const reply of entry.local?.comments ?? []) {
+    const replyDate = reply.date;
+    const later = replyDate ? comments.findIndex(({ date }) => date && date > replyDate) : -1;
+    comments.splice(later < 0 ? comments.length : later, 0, reply);
+  }
+  return comments;
 }
 
 function inlineMark(kind: string, text: string, target: number | undefined): string {
@@ -175,11 +280,21 @@ export function uniquePassage(source: string, quote: string, marks: Mark[]): num
     ? start : undefined;
 }
 
-export function commentMarkup(text: string, author: string): string | undefined {
+export function commentMarkup(
+  text: string,
+  author: string,
+  date = new Date().toISOString().replace(/\.\d+Z$/, "Z"),
+): string | undefined {
   const payload = text.trim();
-  if (!payload || /[\r\n]|<<\}|\{/.test(payload) || /["{}\r\n]/.test(author)) return undefined;
-  const date = new Date().toISOString().slice(0, 10);
-  return `{author="${author}" date="${date}">>${payload}<<}`;
+  if (
+    !payload ||
+    /[\r\n]|<<\}|\{/.test(payload) ||
+    /["{}\r\n]/.test(author) ||
+    /["{}\r\n]/.test(date)
+  )
+    return undefined;
+  const name = author ? `author="${author}" ` : "";
+  return `{${name}date="${date}">>${payload}<<}`;
 }
 
 export function resolveSuggestion(source: string, mark: Mark, accept: boolean): string | undefined {
