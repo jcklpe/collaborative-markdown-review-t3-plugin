@@ -48,6 +48,11 @@ const historySchema = Schema.Array(
 );
 const emptyHistory: readonly LocalDiscussion[] = [];
 
+function isResolvedDiscussion(entry: ReviewEntry | undefined): boolean {
+  // A legacy Resolve action may have marked a proposal as closed without deciding the edit.
+  return !entry?.suggestion && entry?.local?.resolved === true;
+}
+
 export function MarkdownReview({
   source,
   documentId,
@@ -159,7 +164,7 @@ export function MarkdownReview({
     source: string;
   }): string | undefined {
     if (source !== expected) return "The file changed. Review the passage and try again.";
-    if (entry?.local?.resolved) return "Reopen this discussion before replying.";
+    if (isResolvedDiscussion(entry)) return "Reopen this discussion before replying.";
     const authorName = author.trim();
     const date = new Date().toISOString().replace(/\.\d+Z$/, "Z");
     const start = entry
@@ -238,6 +243,7 @@ export function MarkdownReview({
   }
 
   function resolveDiscussion(entry: ReviewEntry, quote: string, resolved: boolean) {
+    if (entry.suggestion) return;
     const thread = localDiscussion(entry, quote, undefined);
     const saved = updateHistory(thread, (current) => ({ ...current, resolved }));
     if (!saved.some((item) => item.id === thread.id && item.resolved === resolved)) {
@@ -372,7 +378,9 @@ function ReviewCard({
 }) {
   const [draft, setDraft] = useState<{ text: string; source: string }>();
   const [error, setError] = useState<string>();
+  const readOnlyNoteId = useId();
   const { anchor, suggestion, offset, local } = entry;
+  const resolved = isResolvedDiscussion(entry);
   const line = offset < 0 ? undefined : lineAt(source, offset);
   const quote =
     anchor?.text ??
@@ -397,17 +405,45 @@ function ReviewCard({
     >
       <div className="flex flex-wrap items-center justify-between gap-1">
         <h3 className="text-xs font-medium">{label}</h3>
-        <Button size="xs" variant="ghost-muted" onClick={() => onResolve(quote, !local?.resolved)}>
-          {local?.resolved ? (
-            "Reopen"
-          ) : (
-            <>
-              <CheckIcon aria-hidden="true" /> Resolve discussion
-            </>
-          )}
-        </Button>
+        {suggestion ? (
+          <div className="flex flex-wrap gap-1.5">
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={readOnly}
+              aria-describedby={readOnly ? readOnlyNoteId : undefined}
+              onClick={() => onDecision(true)}
+            >
+              Accept
+            </Button>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={readOnly}
+              aria-describedby={readOnly ? readOnlyNoteId : undefined}
+              onClick={() => onDecision(false)}
+            >
+              Reject
+            </Button>
+          </div>
+        ) : (
+          <Button size="xs" variant="ghost-muted" onClick={() => onResolve(quote, !resolved)}>
+            {resolved ? (
+              "Reopen"
+            ) : (
+              <>
+                <CheckIcon aria-hidden="true" /> Resolve discussion
+              </>
+            )}
+          </Button>
+        )}
       </div>
-      {local?.resolved ? (
+      {suggestion && readOnly && (
+        <p id={readOnlyNoteId} className="text-xs text-muted-foreground">
+          Read-only preview. Open the file from a writable workspace to decide this edit.
+        </p>
+      )}
+      {resolved ? (
         <p className="text-xs text-muted-foreground" role="status">
           Discussion resolved
         </p>
@@ -441,16 +477,6 @@ function ReviewCard({
                       <ReviewTimestamp value={rationale.date} />
                     )}
                     <p className="wrap-break-word whitespace-pre-wrap">{rationale.text}</p>
-                  </div>
-                )}
-                {!readOnly && (
-                  <div className="flex flex-wrap gap-2">
-                    <Button size="xs" variant="outline" onClick={() => onDecision(true)}>
-                      Accept
-                    </Button>
-                    <Button size="xs" variant="outline" onClick={() => onDecision(false)}>
-                      Reject
-                    </Button>
                   </div>
                 )}
               </ReviewMessage>
