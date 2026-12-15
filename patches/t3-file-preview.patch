@@ -299,22 +299,26 @@ diff --git a/apps/web/src/lib/composerContextRecords.ts b/apps/web/src/lib/compo
  export function buildMessageContext(input: {
    terminalContexts: ReadonlyArray<TerminalContextDraft>;
    reviewComments: ReadonlyArray<ReviewCommentContext>;
-@@ -635,9 +642,23 @@
+@@ -635,9 +642,27 @@
        attachment.type === "image" ? [attachment.id] : [],
      ),
    );
 +  const requestCheckpoints = readReviewGitCheckpoints();
 +  const reviewRecords = input.reviewComments.map((comment) => {
 +    const record = reviewCommentContextRecord(comment);
-+    if (!requestCheckpoints || !record.sectionId.startsWith(savedReviewSectionPrefix))
-+      return record;
++    if (!record.sectionId.startsWith(savedReviewSectionPrefix)) return record;
++    // A queued message edited back into a draft can already have this generated request.
++    const commentText = record.text.endsWith(reviewCheckpointRequest)
++      ? record.text.slice(0, -reviewCheckpointRequest.length)
++      : record.text;
 +    return {
 +      ...record,
-+      text:
-+        clampContextText(
-+          record.text,
-+          COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS - reviewCheckpointRequest.length,
-+        ) + reviewCheckpointRequest,
++      text: requestCheckpoints
++        ? clampContextText(
++            commentText,
++            COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS - reviewCheckpointRequest.length,
++          ) + reviewCheckpointRequest
++        : commentText,
 +    };
 +  });
    const records: ComposerContextRecord[] = [
