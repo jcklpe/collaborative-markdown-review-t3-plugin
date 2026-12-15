@@ -1,0 +1,92 @@
+--- a/apps/web/src/components/files/FilePreviewPanel.tsx
++++ b/apps/web/src/components/files/FilePreviewPanel.tsx
+@@ -110,6 +110,7 @@
+ import { FileBreadcrumbs } from "./FileBreadcrumbs";
+ import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
+ import { ChunkedMarkdown } from "./ChunkedMarkdown";
++import { MarkdownReview } from "./MarkdownReview";
+ import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
+ import { splitMarkdown } from "@t3tools/shared/markdownChunks";
+ import {
+@@ -1250,6 +1251,7 @@
+   cwd,
+   relativePath,
+   contents,
++  composerDraftTarget,
+   threadRef,
+   workspaceMutationId,
+   readOnly,
+@@ -1257,7 +1259,6 @@
+ }: Omit<
+   EditableFileSurfaceProps,
+   | "resolvedTheme"
+-  | "composerDraftTarget"
+   | "revealLine"
+   | "revealRequestId"
+   | "wordWrap"
+@@ -1270,6 +1271,7 @@
+ }) {
+   const saveTarget = { environmentId, cwd, relativePath };
+   useFileSaveSession(saveTarget, onPendingChange);
++  const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
+   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
+   const onTaskListChange = readOnly
+     ? undefined
+@@ -1283,13 +1285,42 @@
+       };
+
+   return (
+-    <ChunkedMarkdown
+-      {...splitMarkdown(contents, undefined, { math, mathHtmlBlocks: true })}
+-      cwd={cwd}
+-      relativePath={relativePath}
+-      threadRef={threadRef}
+-      workspaceMutationId={workspaceMutationId}
+-      onTaskListChange={onTaskListChange}
++    <MarkdownReview
++      source={contents}
++      readOnly={readOnly}
++      onSave={(expected, next) => {
++        const current = getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? contents;
++        if (readOnly || current !== expected) return false;
++        setProjectFileQueryData(environmentId, cwd, relativePath, next);
++        changeFileSaveSession(saveTarget, next);
++        return true;
++      }}
++      onCite={({ quote, text, startLine, endLine }) => {
++        const citation = buildFileReviewComment({
++          id: nextFileCommentId(),
++          filePath: relativePath,
++          startLine,
++          endLine,
++          text,
++          contents,
++        });
++        addReviewComment(composerDraftTarget, {
++          ...citation,
++          ...(startLine === 0 ? { rangeLabel: "Rendered selection", startIndex: -1, endIndex: -1 } : {}),
++          diff: quote,
++          fenceLanguage: "text",
++        });
++      }}
++      render={(markdown, review) => (
++        <ChunkedMarkdown
++          {...splitMarkdown(markdown, undefined, { math, mathHtmlBlocks: true })}
++          cwd={cwd}
++          relativePath={relativePath}
++          threadRef={threadRef}
++          workspaceMutationId={workspaceMutationId}
++          onTaskListChange={review ? undefined : onTaskListChange}
++        />
++      )}
+     />
+   );
+ }
+@@ -2024,6 +2055,7 @@
+                 cwd={cwd}
+                 relativePath={relativePath}
+                 threadRef={threadRef}
++                composerDraftTarget={composerDraftTarget}
+                 contents={file.data.contents}
+                 // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
+                 workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}

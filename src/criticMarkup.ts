@@ -1,0 +1,121 @@
+export type Mark = {
+  start: number;
+  end: number;
+  kind: "comment" | "add" | "delete" | "replace" | "highlight" | "authored";
+  text: string;
+  replacement?: string;
+  author?: string;
+  date?: string;
+};
+
+const delimiters = {
+  ">>": ["comment", "<<"],
+  "++": ["add", "++"],
+  "--": ["delete", "--"],
+  "~~": ["replace", "~~"],
+  "==": ["highlight", "=="],
+  "=+": ["authored", "+="],
+} as const;
+
+function frontmatterEnd(source: string): number {
+  return /^(?:\uFEFF)?---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(source)?.[0].length ?? 0;
+}
+
+export function parseMarks(source: string): Mark[] {
+  const marks: Mark[] = [];
+  // Keep fenced and inline code literal. An unclosed fence consumes the rest of its file.
+  const pattern = /^ {0,3}(`{3,}|~{3,})[^\r\n]*(?:\r?\n|$)|(`+)[^\r\n]*?\2|\\[{}]|\{((?:[a-z]+="[^"{}\r\n]*"(?: +(?=[a-z]+=")|(?=[+\-=~>])))*)(>>|\+\+|--|~~|==|=\+)/gm;
+  pattern.lastIndex = frontmatterEnd(source);
+  for (let match = pattern.exec(source); match; match = pattern.exec(source)) {
+    if (match[1]) {
+      const fence = match[1];
+      const close = new RegExp(`^ {0,3}${fence[0]}{${fence.length},}[ \t]*\\r?$`, "gm");
+      close.lastIndex = pattern.lastIndex;
+      const closing = close.exec(source);
+      pattern.lastIndex = closing ? close.lastIndex : source.length;
+      continue;
+    }
+    const sigil = match[4] as keyof typeof delimiters | undefined;
+    if (!sigil) continue;
+    const [kind, terminator] = delimiters[sigil];
+    const end = source.indexOf(terminator + "}", pattern.lastIndex);
+    if (end < 0) continue;
+    const body = source.slice(pattern.lastIndex, end);
+    if (!body || /[\r\n]/.test(body) || /\{(?:[a-z]+="|>>|\+\+|--|~~|==|=\+)/.test(body)) continue;
+    const parts = kind === "replace" ? body.split("~>") : [body];
+    if (kind === "replace" && parts.length !== 2) continue;
+    const attributes = Object.fromEntries(
+      Array.from((match[3] ?? "").matchAll(/([a-z]+)="([^"]*)"/g), ([, key, value]) => [key, value]),
+    );
+    pattern.lastIndex = end + terminator.length + 1;
+    marks.push({
+      start: match.index, end: pattern.lastIndex, kind, text: parts[0] ?? "",
+      ...(parts.length === 2 ? { replacement: parts[1] } : {}),
+      ...(attributes.author ? { author: attributes.author } : {}),
+      ...(attributes.date ? { date: attributes.date } : {}),
+    });
+  }
+  return marks;
+}
+
+export type CommentThread = { anchor?: Mark; comments: Mark[] };
+
+export function commentThreads(source: string, marks: Mark[]): CommentThread[] {
+  const threads: CommentThread[] = [];
+  for (const [index, mark] of marks.entries()) {
+    if (mark.kind !== "comment") continue;
+    const previous = marks[index - 1];
+    const adjacent = previous && /^[ \t]*$/.test(source.slice(previous.end, mark.start));
+    if (adjacent && previous.kind === "comment") {
+      threads.at(-1)?.comments.push(mark);
+    } else {
+      const anchor = adjacent && previous.kind !== "authored" ? previous : undefined;
+      threads.push({ ...(anchor ? { anchor } : {}), comments: [mark] });
+    }
+  }
+  return threads;
+}
+
+export function previewMarkdown(source: string, marks: Mark[], threads: CommentThread[]): string {
+  const numbers = new Map(threads.map((thread, index) => [thread.comments[0]?.start, index + 1]));
+  let offset = 0;
+  const result: string[] = [];
+  for (const mark of marks) {
+    result.push(source.slice(offset, mark.start));
+    const number = numbers.get(mark.start);
+    switch (mark.kind) {
+      case "add": result.push(`**${mark.text}**`); break;
+      case "delete": result.push(`~~${mark.text}~~`); break;
+      case "replace": result.push(`~~${mark.text}~~ **${mark.replacement}**`); break;
+      case "highlight": result.push(`**${mark.text}**`); break;
+      case "authored": result.push(mark.text); break;
+      case "comment": if (number) result.push(` **[Comment ${number}]**`); break;
+    }
+    offset = mark.end;
+  }
+  return result.join("") + source.slice(offset);
+}
+
+export function lineAt(source: string, offset: number): number {
+  return source.slice(0, offset).split(/\r\n|\r|\n/).length;
+}
+
+export function uniquePassage(source: string, quote: string, marks: Mark[]): number | undefined {
+  if (!quote || /[\r\n{}]/.test(quote)) return undefined;
+  const start = source.indexOf(quote);
+  if (start < frontmatterEnd(source) || source.indexOf(quote, start + 1) >= 0) return undefined;
+  if (marks.some((mark) => mark.start < start + quote.length && start < mark.end)) return undefined;
+  // Do not insert a review mark into source syntax that the preview stripped or rearranged.
+  const line = source.split(/\r\n|\r|\n/)[lineAt(source, start) - 1] ?? "";
+  if (/[\x60<>*_[\]~\\|]/.test(line) || /^( {4}|\t|\s*#{1,6}\s)/.test(line)) return undefined;
+  const wrapped = source.slice(0, start) + "{==" + quote + "==}{>>probe<<}" + source.slice(start + quote.length);
+  return parseMarks(wrapped).some((mark) => mark.start === start && mark.kind === "highlight")
+    ? start : undefined;
+}
+
+export function commentMarkup(text: string, author: string): string | undefined {
+  const payload = text.trim();
+  if (!payload || /[\r\n]|<<\}|\{/.test(payload) || /["{}\r\n]/.test(author)) return undefined;
+  const date = new Date().toISOString().slice(0, 10);
+  return `{author="${author}" date="${date}">>${payload}<<}`;
+}

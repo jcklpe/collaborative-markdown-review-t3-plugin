@@ -1,0 +1,142 @@
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { commentMarkup, commentThreads, lineAt, parseMarks, previewMarkdown, uniquePassage } from "./criticMarkup";
+
+type Citation = { quote: string; text: string; startLine: number; endLine: number };
+
+export function MarkdownReview({
+  source, readOnly, onSave, onCite, render,
+}: {
+  source: string;
+  readOnly: boolean;
+  onSave: (expected: string, next: string) => boolean;
+  onCite: (citation: Citation) => void;
+  render: (markdown: string, review: boolean) => ReactNode;
+}) {
+  const [review, setReview] = useState(false);
+  const [draft, setDraft] = useState<{ quote: string; source: string; offset?: number; replyAt?: number }>();
+  const [text, setText] = useState("");
+  const [author, setAuthor] = useState("");
+  const [status, setStatus] = useState("");
+  const surface = useRef<HTMLDivElement>(null);
+  const marks = useMemo(() => review ? parseMarks(source) : [], [review, source]);
+  const threads = useMemo(() => commentThreads(source, marks), [source, marks]);
+  const markdown = useMemo(() => review ? previewMarkdown(source, marks, threads) : source, [review, source, marks, threads]);
+
+  function begin(quote: string, offset: number | undefined, replyAt?: number) {
+    setDraft({ quote, source, ...(offset === undefined ? {} : { offset }), ...(replyAt === undefined ? {} : { replyAt }) });
+    setText("");
+    setStatus("");
+  }
+
+  function beginSelection() {
+    const selection = surface.current?.ownerDocument.getSelection();
+    if (!selection?.rangeCount || !surface.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) {
+      setStatus("Select a passage in the rendered preview first.");
+      return;
+    }
+    const quote = selection.toString().trim();
+    if (!quote) return;
+    begin(quote, uniquePassage(source, quote, marks));
+  }
+
+  function cite(quote: string, comment: string, offset: number | undefined, end = offset) {
+    const startLine = offset === undefined ? 0 : lineAt(source, offset);
+    const endLine = end === undefined ? startLine : lineAt(source, end);
+    onCite({ quote, text: comment, startLine, endLine });
+    setStatus("Added to the chat draft.");
+  }
+
+  function save() {
+    if (!draft || readOnly) return;
+    if (draft.source !== source) {
+      setStatus("The file changed. Select the passage again before saving.");
+      return;
+    }
+    const markup = commentMarkup(text, author.trim());
+    if (!markup || !author.trim()) {
+      setStatus("Enter an author and a single-line comment without CriticMarkup delimiters.");
+      return;
+    }
+    const start = draft.offset;
+    let next: string;
+    if (draft.replyAt !== undefined) {
+      next = source.slice(0, draft.replyAt) + markup + source.slice(draft.replyAt);
+    } else if (start !== undefined) {
+      next = source.slice(0, start) + "{==" + draft.quote + "==}" + markup + source.slice(start + draft.quote.length);
+    } else {
+      setStatus("This selection has no unique plain-text source range. You can still add it to chat.");
+      return;
+    }
+    if (!onSave(source, next)) {
+      setStatus("The file changed. Select the passage again before saving.");
+      return;
+    }
+    setDraft(undefined);
+    setStatus("Comment queued for save.");
+  }
+
+  const button = "rounded border px-2 py-1 text-xs disabled:opacity-50";
+  const field = "w-full rounded border bg-background p-2 text-sm";
+
+  return (
+    <section className="flex min-h-0 flex-1 flex-col" aria-label="Markdown review">
+      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
+        <button type="button" className={button} aria-pressed={review} onClick={() => {
+          setReview(!review);
+          setDraft(undefined);
+          setStatus("");
+        }}>Review mode</button>
+        {review && <button type="button" className={button} onPointerDown={(event) => event.preventDefault()} onClick={beginSelection}>Comment on selection</button>}
+        {status && <span className="text-xs" role="status">{status}</span>}
+      </div>
+      {review && draft && (
+        <div className="space-y-2 border-b p-4">
+          <blockquote className="border-l pl-2 text-sm">{draft.quote}</blockquote>
+          <label className="block text-xs">Comment<textarea className={field} value={text} onChange={(event) => setText(event.target.value)} /></label>
+          {!readOnly && (draft.offset !== undefined || draft.replyAt !== undefined) &&
+            <label className="block text-xs">Author<input className={field} value={author} onChange={(event) => setAuthor(event.target.value)} /></label>}
+          <div className="flex flex-wrap gap-2">
+            <button className={button} type="button" disabled={!text.trim()} onClick={() => {
+              cite(draft.quote, text.trim(), draft.source === source ? draft.offset : undefined,
+                draft.source === source && draft.offset !== undefined ? draft.offset + draft.quote.length - 1 : undefined);
+              setDraft(undefined);
+            }}>Add to reply</button>
+            {!readOnly && (draft.offset !== undefined || draft.replyAt !== undefined) &&
+              <button className={button} type="button" disabled={!text.trim()} onClick={save}>Save to document</button>}
+            <button className={button} type="button" onClick={() => setDraft(undefined)}>Cancel</button>
+          </div>
+        </div>
+      )}
+      <div className="flex min-h-0 flex-1 flex-col" ref={surface}>{render(markdown, review)}</div>
+      {review && threads.length > 0 && (
+        <aside className="max-h-[35vh] shrink-0 space-y-3 overflow-auto border-t p-4" aria-label="Document comment threads">
+          <h2 className="text-sm font-medium">Comment threads</h2>
+          {threads.map(({ anchor, comments }, index) => {
+            const first = comments[0]!;
+            const last = comments.at(-1)!;
+            const offset = anchor?.start ?? first.start;
+            const quote = anchor?.text ?? source.split(/\r\n|\r|\n/)[lineAt(source, first.start) - 1]?.trim() ?? "";
+            return (
+              <article className="space-y-2 rounded border p-3 text-sm" key={first.start}>
+                <h3 className="font-medium">Comment {index + 1} · Line {lineAt(source, offset)}</h3>
+                {anchor && <blockquote className="border-l pl-2">{quote}</blockquote>}
+                <ol className="space-y-2">
+                  {comments.map((comment) => (
+                    <li key={comment.start}><span className="text-xs font-medium">{comment.author ?? "Unattributed"}{comment.date ? ` · ${comment.date}` : ""}</span><p className="whitespace-pre-wrap">{comment.text}</p></li>
+                  ))}
+                </ol>
+                <div className="flex flex-wrap gap-2">
+                  {!readOnly && <button className={button} type="button" onClick={() => begin(quote, offset, last.end)}>Reply to thread</button>}
+                  <button className={button} type="button" onClick={() => cite(
+                    quote, comments.map((comment) => `${comment.author ?? "Unattributed"}: ${comment.text}`).join("\n"),
+                    offset, last.end - 1,
+                  )}>Add thread to reply</button>
+                </div>
+              </article>
+            );
+          })}
+        </aside>
+      )}
+    </section>
+  );
+}
