@@ -1,5 +1,12 @@
 import type { SourceAnchor } from "./criticMarkup";
 
+export function renderedReviewImage(root: HTMLElement, anchor: SourceAnchor): HTMLImageElement | undefined {
+  const matches = Array.from(root.querySelectorAll<HTMLImageElement>("img")).filter(
+    (image) => (image.alt.trim() || "Image") === anchor.text && (image.getAttribute("src") ?? "") === anchor.before,
+  );
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 export function renderedReviewAnchor(root: HTMLElement, selection: Range, quote: string): SourceAnchor {
   const before = root.ownerDocument.createRange();
   before.selectNodeContents(root);
@@ -64,6 +71,7 @@ export function renderedReviewRanges(
   const raw = normalizedText(content);
   const ranges = new Map<number, Range>();
   for (const entry of entries) {
+    if (entry.target?.kind === "image") continue;
     const quote = normalizedText(entry.quote).text.trim();
     if (!quote) continue;
     const offset = locate(raw.text, quote, entry.target);

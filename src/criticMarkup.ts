@@ -89,7 +89,7 @@ export type ReviewEntry = CommentThread & {
 };
 
 export type SourceAnchor = {
-  kind: "mark" | "text" | "rendered";
+  kind: "mark" | "text" | "rendered" | "image";
   text: string;
   before: string;
   after: string;
@@ -97,12 +97,28 @@ export type SourceAnchor = {
 
 export type ReviewComment = Pick<Mark, "author" | "date" | "text">;
 
+export type ReviewDiff = { before: string; after: string };
+
+export function reviewDiffForMark(mark: Mark | undefined): ReviewDiff | undefined {
+  switch (mark?.kind) {
+    case "add":
+      return { before: "", after: mark.text };
+    case "delete":
+      return { before: mark.text, after: "" };
+    case "replace":
+      return { before: mark.text, after: mark.replacement ?? "" };
+    default:
+      return undefined;
+  }
+}
+
 export type LocalDiscussion = {
   id: string;
   quote: string;
   target?: SourceAnchor;
   comments: ReadonlyArray<ReviewComment & { id: string }>;
   resolved: boolean;
+  proposal?: ReviewDiff & { outcome: "accepted" | "rejected" };
   hidden?: boolean;
 };
 
@@ -177,7 +193,9 @@ export function withLocalDiscussions(
   const previewMarks = [...marks];
   for (const [index, thread] of local.entries()) {
     const target = thread.target;
-    const offset = target && target.kind !== "rendered" ? locateAnchor(source, target) : undefined;
+    const offset = !(thread.resolved && thread.proposal) && (target?.kind === "mark" || target?.kind === "text")
+      ? locateAnchor(source, target)
+      : undefined;
     if (offset !== undefined && target) {
       const current = discussions.get(offset);
       if (

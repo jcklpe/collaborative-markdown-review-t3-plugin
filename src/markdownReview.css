@@ -38,6 +38,11 @@
   cursor: pointer;
 }
 
+.t3-markdown-review img[data-t3-review-target] {
+  outline: 2px solid var(--review-highlight-fg);
+  outline-offset: 2px;
+}
+
 .t3-markdown-review [data-t3-review-target]:focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;

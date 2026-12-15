@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { ReviewDiff } from "./criticMarkup";
 
 export function ReviewMessage({
   author,
@@ -96,5 +97,15 @@ export function ReviewQuote({ children }: { children: ReactNode }) {
     <blockquote className="wrap-break-word whitespace-pre-wrap border-l-2 border-border pl-2 text-muted-foreground">
       {children}
     </blockquote>
+  );
+}
+
+export function ReviewInlineDiff({ before, after }: ReviewDiff) {
+  return (
+    <span className="t3-markdown-review wrap-break-word whitespace-pre-wrap">
+      {before && <del data-t3-review-mark="deletion">{before}</del>}
+      {before && after && " "}
+      {after && <ins data-t3-review-mark="addition">{after}</ins>}
+    </span>
   );
 }

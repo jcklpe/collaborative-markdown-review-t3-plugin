@@ -261,25 +261,33 @@ index 813cd375..0a3c1501 100644
          "relative flex min-h-0 min-w-0 shrink-0 bg-background",
          resizable ? "border-l border-border/60" : "flex-1",
 diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/components/files/FilePreviewPanel.tsx
-index 01001d15..247348b7 100644
+index 01001d15..eb90726a 100644
 --- a/apps/web/src/components/files/FilePreviewPanel.tsx
 +++ b/apps/web/src/components/files/FilePreviewPanel.tsx
-@@ -82,7 +82,8 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
+@@ -58,6 +58,7 @@ import {
+   useContext,
+   useEffect,
+   useEffectEvent,
++  useMemo,
+   useRef,
+   useState,
+   type ComponentProps,
+@@ -82,7 +83,8 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
  import { cn } from "~/lib/utils";
  import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
  import type { ChatFileAttachment } from "~/types";
 -import { isHostPath } from "@t3tools/shared/path";
 +import { isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
-+import { useProjects } from "~/state/entities";
++import { useProjects, useQuietThreadProjection } from "~/state/entities";
  import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
  import { ScrollArea } from "~/components/ui/scroll-area";
  import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-@@ -110,6 +111,14 @@ import { FileExplorerPane } from "./FileExplorerPane";
+@@ -110,6 +112,14 @@ import { FileExplorerPane } from "./FileExplorerPane";
  import { FileBreadcrumbs } from "./FileBreadcrumbs";
  import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
  import { ChunkedMarkdown } from "./ChunkedMarkdown";
 +import { MarkdownReview } from "./MarkdownReview";
-+import { markdownReviewRevealKey, useMarkdownReviewReveal, type MarkdownReviewReveal } from "./markdownReviewReveal";
++import { markdownReviewRevealKey, requestMarkdownReviewReveal, useMarkdownReviewReveal, type MarkdownReviewReveal } from "./markdownReviewReveal";
 +import {
 +  markdownReviewSectionPrefix,
 +  renderedReviewSelection,
@@ -289,7 +297,7 @@ index 01001d15..247348b7 100644
  import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
  import { splitMarkdown } from "@t3tools/shared/markdownChunks";
  import {
-@@ -1250,14 +1259,16 @@ function RenderedMarkdownSurface({
+@@ -1250,14 +1260,16 @@ function RenderedMarkdownSurface({
    cwd,
    relativePath,
    contents,
@@ -307,7 +315,7 @@ index 01001d15..247348b7 100644
    | "revealLine"
    | "revealRequestId"
    | "wordWrap"
-@@ -1266,30 +1277,129 @@ function RenderedMarkdownSurface({
+@@ -1266,30 +1278,144 @@ function RenderedMarkdownSurface({
  > & {
    threadRef: ScopedThreadRef;
    readOnly: boolean;
@@ -378,6 +386,19 @@ index 01001d15..247348b7 100644
 -        setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
 -        changeFileSaveSession(saveTarget, nextContents);
 -      };
++  const messages = useQuietThreadProjection(threadRef)?.projection.messages;
++  const draftComments = useComposerDraftStore(
++    (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
++  );
++  const decisionSectionId = reviewDecisionSectionPrefix + absolutePath;
++  const decisionCitations = useMemo(() => [
++    ...draftComments.filter((comment) => comment.sectionId === decisionSectionId).map(({ text }) => text),
++    ...(messages ?? []).flatMap((message) => (message.context?.records ?? []).flatMap((record) =>
++      record.kind === "review-comment" && "sectionId" in record && record.sectionId === decisionSectionId
++        ? [record.text]
++        : [],
++    )),
++  ], [draftComments, messages, decisionSectionId]);
 +
 +  function saveReview(expected: string, next: string) {
 +    if (!writable) return false;
@@ -411,7 +432,9 @@ index 01001d15..247348b7 100644
 +      source={reviewSource}
 +      documentId={JSON.stringify([environmentId, absolutePath])}
 +      reveal={reviewReveal}
++      onRevealQuote={(quote) => requestMarkdownReviewReveal(threadRef, absolutePath, cwd, quote)}
 +      readOnly={!writable}
++      decisionCitations={decisionCitations}
 +      onSave={saveReview}
 +      onRemoveCitation={(id) => removeReviewComment(composerDraftTarget, id)}
 +      onCite={({ quote, text, startLine, endLine, savedToFile, label, decision }) => {
@@ -456,7 +479,7 @@ index 01001d15..247348b7 100644
      />
    );
  }
-@@ -1470,6 +1580,12 @@ function FilePreviewPanelContent({
+@@ -1470,6 +1596,12 @@ function FilePreviewPanelContent({
      revealLine === null ||
      (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
    const markdownRenderable = isMarkdown && (file.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
@@ -469,7 +492,7 @@ index 01001d15..247348b7 100644
    const renderMarkdown = markdownRenderable && renderMarkdownPreferred && revealHandled;
    const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
    const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
-@@ -2024,7 +2140,10 @@ function FilePreviewPanelContent({
+@@ -2024,7 +2156,10 @@ function FilePreviewPanelContent({
                  cwd={cwd}
                  relativePath={relativePath}
                  threadRef={threadRef}

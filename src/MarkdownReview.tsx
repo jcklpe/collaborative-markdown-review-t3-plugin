@@ -14,6 +14,7 @@ import {
   previewMarkdown,
   resolveCommentThread,
   resolveSuggestion,
+  reviewDiffForMark,
   reviewEntries,
   sourceAnchor,
   uniquePassage,
@@ -25,9 +26,9 @@ import {
 import { FileExplorerPane } from "./FileExplorerPane";
 import { MarkdownReviewSelection, reviewTarget } from "./MarkdownReviewSelection";
 import { MarkdownReviewIcon } from "./MarkdownReviewIcon";
-import { ReviewMessage, ReviewQuote, ReviewTimestamp } from "./MarkdownReviewMessage";
-import { formatReviewCitation } from "./markdownReviewCitation";
-import { renderedReviewRanges } from "./markdownReviewRenderedSelection";
+import { ReviewInlineDiff, ReviewMessage, ReviewQuote, ReviewTimestamp } from "./MarkdownReviewMessage";
+import { archivedReviewProposal, formatReviewCitation, suggestedChangeCitationAuthor } from "./markdownReviewCitation";
+import { renderedReviewImage, renderedReviewRanges } from "./markdownReviewRenderedSelection";
 import { finishMarkdownReviewReveal, type MarkdownReviewReveal } from "./markdownReviewReveal";
 import { useReviewAuthor, useReviewGitCheckpoints } from "./markdownReviewPreferences";
 import "./markdownReview.css";
@@ -54,7 +55,7 @@ const localDiscussionSchema = Schema.Struct({
   quote: Schema.String,
   target: Schema.optionalKey(
     Schema.Struct({
-      kind: Schema.Literals(["mark", "text", "rendered"]),
+      kind: Schema.Literals(["mark", "text", "rendered", "image"]),
       text: Schema.String,
       before: Schema.String,
       after: Schema.String,
@@ -69,6 +70,11 @@ const localDiscussionSchema = Schema.Struct({
     }),
   ),
   resolved: Schema.Boolean,
+  proposal: Schema.optionalKey(Schema.Struct({
+    before: Schema.String,
+    after: Schema.String,
+    outcome: Schema.Literals(["accepted", "rejected"]),
+  })),
   hidden: Schema.optionalKey(Schema.Boolean),
 });
 const historySchema = Schema.Array(localDiscussionSchema);
@@ -83,6 +89,8 @@ export function MarkdownReview({
   onCite,
   onRemoveCitation,
   reveal,
+  onRevealQuote,
+  decisionCitations = [],
   render,
 }: {
   source: string;
@@ -92,6 +100,8 @@ export function MarkdownReview({
   onCite: (citation: Citation) => string | void;
   onRemoveCitation?: (id: string) => void;
   reveal?: MarkdownReviewReveal | null;
+  onRevealQuote?: (quote: string) => void;
+  decisionCitations?: readonly string[];
   render: (preview: ReturnType<typeof previewMarkdown>) => ReactNode;
 }) {
   const [showReviewPane, setShowReviewPane] = useState(false);
@@ -136,16 +146,28 @@ export function MarkdownReview({
     const name = "t3-markdown-review-passage";
     const highlight = registry.get(name) ?? new view.Highlight();
     registry.set(name, highlight);
+    const images = new Set<HTMLImageElement>();
     const update = () => {
       for (const range of renderedRanges.current.values()) highlight.delete(range);
+      for (const image of images) image.removeAttribute("data-t3-review-target");
+      images.clear();
       renderedRanges.current = renderedReviewRanges(surface, entries);
       for (const range of renderedRanges.current.values()) highlight.add(range);
+      for (const { offset, target } of entries) {
+        if (target?.kind !== "image") continue;
+        const image = renderedReviewImage(surface, target);
+        if (image && !images.has(image)) {
+          image.dataset.t3ReviewTarget = String(offset);
+          images.add(image);
+        }
+      }
     };
     update();
     const observer = new view.MutationObserver(update);
     observer.observe(surface, { childList: true, subtree: true, characterData: true });
     return () => {
       observer.disconnect();
+      for (const image of images) image.removeAttribute("data-t3-review-target");
       for (const range of renderedRanges.current.values()) highlight.delete(range);
       renderedRanges.current.clear();
       if (!highlight.size && registry.get(name) === highlight) registry.delete(name);
@@ -222,6 +244,17 @@ export function MarkdownReview({
     return true;
   }
 
+  function revealSuggestion(entry: ReviewEntry) {
+    const target = surface?.querySelector(`[data-t3-review-target="${entry.offset}"]`);
+    if (target && entry.suggestion) {
+      target.scrollIntoView({ block: "center" });
+      return;
+    }
+    const diff = reviewDiffForMark(entry.suggestion);
+    const quote = diff?.after || diff?.before;
+    if (quote) onRevealQuote?.(quote);
+  }
+
   function localDiscussion(
     entry: ReviewEntry | undefined,
     quote: string,
@@ -278,7 +311,7 @@ export function MarkdownReview({
       ? entry.offset >= 0
         ? entry.offset
         : undefined
-      : uniquePassage(source, quote, review.marks);
+      : renderedAnchor?.kind === "image" ? undefined : uniquePassage(source, quote, review.marks);
     const end =
       entry?.anchor?.end ??
       entry?.comments[0]?.end ??
@@ -328,11 +361,11 @@ export function MarkdownReview({
     const context = entry
       ? discussionComments(entry)
       : [];
-    if (entry?.suggestion?.replacement !== undefined) {
+    if (entry?.suggestion) {
       context.unshift({
         id: "suggestion",
-        author: "Proposed replacement",
-        text: entry.suggestion.replacement,
+        author: suggestedChangeCitationAuthor,
+        text: source.slice(entry.suggestion.start, entry.suggestion.end),
       });
     }
     context.push({ id: "posted", ...(authorName ? { author: authorName } : {}), date, text });
@@ -396,6 +429,8 @@ export function MarkdownReview({
   function reviewAction(entry: ReviewEntry, action: ReviewAction) {
     const fileEntry = fileEntries.find((item) => item.offset === entry.offset);
     const suggestion = entry.suggestion;
+    const diff = reviewDiffForMark(suggestion);
+    const result = diff ? (action === "accept" ? diff.after : diff.before) : undefined;
     const quote = entry.anchor?.text ?? entry.local?.quote ?? entry.comments[0]?.text ?? "";
     const replies = discussionComments(entry);
     let next: string | undefined;
@@ -415,7 +450,7 @@ export function MarkdownReview({
       if (next === undefined) return;
     }
 
-    const archive = replies.length > 0;
+    const archive = diff !== undefined || replies.length > 0;
     let localChange: ReviewChange["local"];
     if (fileEntry && next === undefined) {
       const dismissal = localDiscussion(entry, quote, undefined);
@@ -431,14 +466,16 @@ export function MarkdownReview({
       };
     } else if (archive) {
       const thread = localDiscussion(entry, quote, undefined);
-      const anchor = next !== undefined && action === "resolve" && quote && next.startsWith(quote, entry.offset)
-        ? sourceAnchor(next, entry.offset, entry.offset + quote.length, "text")
-        : next === undefined || entry.local?.target?.kind === "rendered" ? entry.local?.target : undefined;
+      const archivedQuote = result ?? quote;
+      const anchor = next !== undefined && archivedQuote && next.startsWith(archivedQuote, entry.offset)
+        ? sourceAnchor(next, entry.offset, entry.offset + archivedQuote.length, "text")
+        : entry.local?.target?.kind === "mark" ? undefined : entry.local?.target;
       const archived: LocalDiscussion = {
         id: thread.id,
-        quote,
+        quote: archivedQuote,
         comments: replies,
         resolved: true,
+        ...(diff ? { proposal: { ...diff, outcome: action === "accept" ? "accepted" : "rejected" } } : {}),
         ...(anchor ? { target: anchor } : {}),
       };
       localChange = { id: thread.id, before: entry.local, after: archived };
@@ -457,9 +494,6 @@ export function MarkdownReview({
     }
 
     if (suggestion && action !== "resolve") {
-      const old = suggestion.kind === "add" ? "" : suggestion.text;
-      const proposed = suggestion.kind === "delete" ? "" : suggestion.replacement ?? suggestion.text;
-      const result = action === "accept" ? proposed : old;
       const label = action === "accept" ? "Accepted suggestion" : "Rejected suggestion";
       const end = entry.comments.at(-1)?.end ?? suggestion.end;
       const markup = source.slice(suggestion.start, end);
@@ -468,7 +502,7 @@ export function MarkdownReview({
         label,
         decision: true,
         savedToFile: true,
-        quote: proposed || old,
+        quote: result ?? quote,
         startLine,
         endLine: lineAt(source, end - 1),
         text: formatReviewCitation([
@@ -640,25 +674,16 @@ export function MarkdownReview({
                           selected={selectedReview?.offset === entry.offset}
                           onPost={(quote, text, source) => postComment({ entry, quote, text, source })}
                           onAction={(action) => reviewAction(entry, action)}
+                          onReveal={() => revealSuggestion(entry)}
                         />
                       ))
                   ) : (
                     archivedEntries.length === 0
                       ? <p className="text-sm text-muted-foreground">No resolved discussions.</p>
-                      : archivedEntries.map((entry) => (
-                        <article key={entry.local?.id} className="space-y-3 rounded-lg border border-border bg-background p-3 text-sm">
-                          <div className="flex items-center justify-end">
-                            <Button size="xs" variant="outline" onClick={() => reopen(entry)}>Reopen discussion</Button>
-                          </div>
-                          {entry.local?.quote && <ReviewQuote>{entry.local.quote}</ReviewQuote>}
-                          <ol className="space-y-2.5">
-                            {discussionComments(entry).map(({ id, author, date, text }) => (
-                              <ReviewMessage key={id} author={author} date={date}>
-                                <p className="wrap-break-word whitespace-pre-wrap">{text}</p>
-                              </ReviewMessage>
-                            ))}
-                          </ol>
-                        </article>
+                      : archivedEntries.map((entry) => entry.local && (
+                        <ArchivedReviewCard key={entry.local.id} entry={entry} thread={entry.local}
+                          decisions={decisionCitations} onRevealQuote={onRevealQuote}
+                          onReopen={() => reopen(entry)} />
                       ))
                   )}
                 </div>
@@ -671,6 +696,44 @@ export function MarkdownReview({
   );
 }
 
+function ArchivedReviewCard({
+  entry, thread, decisions, onRevealQuote, onReopen,
+}: {
+  entry: ReviewEntry;
+  thread: LocalDiscussion;
+  decisions: readonly string[];
+  onRevealQuote: ((quote: string) => void) | undefined;
+  onReopen: () => void;
+}) {
+  const proposal = archivedReviewProposal(thread, decisions);
+  const remaining = proposal?.outcome === "accepted" ? proposal.after : proposal?.before;
+  const title = proposal?.outcome === "accepted" ? "Accepted suggestion" : "Rejected suggestion";
+  return (
+    <article className="space-y-3 rounded-lg border border-border bg-background p-3 text-sm">
+      <div className="flex items-center justify-between gap-1">
+        {proposal && <h3 className="text-xs font-medium">
+          {remaining && onRevealQuote ? (
+            <button type="button" className="cursor-pointer hover:underline" onClick={() => onRevealQuote(remaining)}>
+              {title}
+            </button>
+          ) : title}
+        </h3>}
+        <Button size="xs" className="ml-auto" variant="outline" onClick={onReopen}>Reopen discussion</Button>
+      </div>
+      {proposal ? (
+        <ReviewQuote><ReviewInlineDiff {...proposal} /></ReviewQuote>
+      ) : thread.quote && <ReviewQuote>{thread.quote}</ReviewQuote>}
+      <ol className="space-y-2.5">
+        {discussionComments(entry).map(({ id, author, date, text }) => (
+          <ReviewMessage key={id} author={author} date={date}>
+            <p className="wrap-break-word whitespace-pre-wrap">{text}</p>
+          </ReviewMessage>
+        ))}
+      </ol>
+    </article>
+  );
+}
+
 function ReviewCard({
   entry,
   number,
@@ -678,6 +741,7 @@ function ReviewCard({
   selected,
   onPost,
   onAction,
+  onReveal,
 }: {
   entry: ReviewEntry;
   number: number;
@@ -685,6 +749,7 @@ function ReviewCard({
   selected: boolean;
   onPost: (quote: string, text: string, expected: string) => string | undefined;
   onAction: (action: ReviewAction) => void;
+  onReveal: () => void;
 }) {
   const [draft, setDraft] = useState<{ text: string; source: string }>();
   const [error, setError] = useState<string>();
@@ -712,7 +777,11 @@ function ReviewCard({
       tabIndex={-1}
     >
       <div className="flex flex-wrap items-center justify-between gap-1">
-        <h3 className="text-xs font-medium">{label}</h3>
+        <h3 className="text-xs font-medium">
+          {suggestion ? (
+            <button type="button" className="cursor-pointer hover:underline" onClick={onReveal}>{label}</button>
+          ) : label}
+        </h3>
         {suggestion ? (
           <div className="flex flex-wrap gap-1.5">
             <Button size="xs" variant="outline" onClick={() => onAction("accept")}>
@@ -728,7 +797,7 @@ function ReviewCard({
           </Button>
         )}
       </div>
-      {line === undefined && local?.target && local.target.kind !== "rendered" && (
+      {line === undefined && (local?.target?.kind === "text" || local?.target?.kind === "mark") && (
         <p className="text-xs text-muted-foreground">Passage changed or moved.</p>
       )}
       {!suggestion && (anchor || local) && (
@@ -737,17 +806,7 @@ function ReviewCard({
       <ol className="space-y-2.5">
         {suggestion && (
           <ReviewMessage author={suggestion.author} date={suggestion.date}>
-            <p className="wrap-break-word">
-              {suggestion.kind !== "add" && (
-                <del data-t3-review-mark="deletion">{suggestion.text}</del>
-              )}
-              {suggestion.kind === "replace" && " "}
-              {suggestion.kind !== "delete" && (
-                <ins data-t3-review-mark="addition">
-                  {suggestion.replacement ?? suggestion.text}
-                </ins>
-              )}
-            </p>
+            <p><ReviewInlineDiff {...reviewDiffForMark(suggestion)!} /></p>
             {rationale && (
               <div>
                 {rationale.date && rationale.date !== suggestion.date && (

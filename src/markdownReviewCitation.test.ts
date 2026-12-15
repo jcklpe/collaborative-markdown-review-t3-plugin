@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  archivedReviewProposal,
   formatReviewCitation,
   isMarkdownReviewCitation,
   markdownReviewRange,
@@ -8,6 +9,7 @@ import {
   renderedReviewSelection,
   reviewAuthorGuidance,
   reviewCheckpointRequest,
+  reviewCitationPresentation,
   splitReviewCitation,
   withoutReviewCheckpoint,
 } from "./markdownReviewCitation.ts";
@@ -44,4 +46,24 @@ test("legacy rendered selections use valid wire indices while line citations kee
   assert.deepEqual(markdownReviewRange({
     rangeLabel: "L28 to L30", startIndex: 27, endIndex: 29,
   }), { startIndex: 27, endIndex: 29 });
+});
+
+test("decision citations recover the original diff for a matching older archive", () => {
+  const reply = { author: "Codex", text: "Use the names of the controls." };
+  const accepted = formatReviewCitation([
+    { author: "Review decision", text: "Accepted suggestion. Resulting wording: accept or reject\n\nCriticMarkup before the decision:\n{~~decide~>accept or reject~~}" },
+    reply,
+  ]);
+  const discussion = { id: "archive", quote: "decide", comments: [{ id: "reply", ...reply }], resolved: true };
+  const diff = { before: "decide", after: "accept or reject" };
+  const view = reviewCitationPresentation(splitReviewCitation(accepted).comments, "accept or reject");
+  assert.deepEqual(view.diff, diff);
+  assert.deepEqual(view.replies, [reply]);
+  assert.equal(view.metadata[0]?.author, "Review decision");
+  assert.deepEqual(archivedReviewProposal(discussion, [accepted, accepted]), { ...diff, outcome: "accepted" });
+  assert.equal(archivedReviewProposal({ ...discussion, comments: [] }, [accepted]), undefined);
+  assert.equal(archivedReviewProposal(discussion, [
+    accepted,
+    accepted.replace("Accepted suggestion.", "Rejected suggestion."),
+  ]), undefined);
 });

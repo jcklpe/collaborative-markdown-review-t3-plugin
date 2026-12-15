@@ -1,5 +1,5 @@
 import type { SourceAnchor } from "./criticMarkup";
-import { renderedReviewAnchor } from "./markdownReviewRenderedSelection";
+import { renderedReviewAnchor, renderedReviewImage } from "./markdownReviewRenderedSelection";
 import { MessageSquareIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -29,7 +29,19 @@ function captureSelection(surface: HTMLElement): ReviewSelection | undefined {
   if (!surface.contains(range.commonAncestorContainer)) return;
   const quote = range.toString().trim();
   const bounds = surface.getBoundingClientRect();
-  if (!quote || !isSelectionRectVisible(range.getBoundingClientRect(), [bounds])) return;
+  if (!quote) {
+    const images = Array.from(surface.querySelectorAll<HTMLImageElement>("img")).filter((image) => range.intersectsNode(image));
+    const image = images.length === 1 ? images[0] : undefined;
+    if (!image || !isSelectionRectVisible(image.getBoundingClientRect(), [bounds])) return;
+    const label = image.alt.trim() || "Image";
+    const renderedAnchor: SourceAnchor = { kind: "image", text: label, before: image.getAttribute("src") ?? "", after: "" };
+    if (renderedReviewImage(surface, renderedAnchor) !== image) return;
+    const imageRange = surface.ownerDocument.createRange();
+    imageRange.selectNode(image);
+    const target = reviewTarget(image);
+    return { quote: label, range: imageRange, renderedAnchor, ...(target !== undefined ? { target } : {}) };
+  }
+  if (!isSelectionRectVisible(range.getBoundingClientRect(), [bounds])) return;
   const first = reviewTarget(range.startContainer);
   const last = reviewTarget(range.endContainer);
   return {

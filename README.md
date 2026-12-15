@@ -1,5 +1,4 @@
-# Collaborative Markdown Review for T3 Code
-<img src="docs/media/markdown-review-brandmark.png" alt="Collaborative Markdown Review brandmark" width="220">
+# <img src="docs/media/markdown-review-brandmark.png" alt="Collaborative Markdown Review brandmark" width="220"> Collaborative Markdown Review for T3 Code
 
 Read a Markdown draft, discuss individual passages with your agent, and accept or reject suggested edits without leaving T3 Code. When you post a comment, T3 adds the passage and your reply to the chat draft so the agent knows exactly what you mean.
 
@@ -10,7 +9,7 @@ https://github.com/user-attachments/assets/337083b6-bae9-4fe2-a6d7-0f386d8239c3
 
    ![A selected suggestion and its review card](docs/media/review-step-open.png)
 
-2. Select a passage, choose **Comment**, and post your reply. T3 adds a citation to the chat draft. Use the pencil on the draft citation to edit what you’ll send in chat. Click the quoted passage to find it in the file.
+2. Select a passage or drag across a single image, choose **Comment**, and post your reply. T3 adds a citation to the chat draft. Use the pencil on the draft citation to edit what you’ll send in chat. Click the quoted passage to find it in the file.
 
    ![The comment box anchored to the selected passage](docs/media/review-step-comment.png)
 
@@ -18,18 +17,18 @@ https://github.com/user-attachments/assets/337083b6-bae9-4fe2-a6d7-0f386d8239c3
 
    ![The Reject button on a suggestion card](docs/media/review-step-decide.png)
 
-Set your signature under **Settings → General → Collaborative Markdown Review**. T3 writes comments as [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-toolkit#the-basic-syntax) when it can mark the passage without changing the Markdown around it. Line breaks in replies are encoded inside the inline mark. Ambiguous quotes and read-only files use local T3 storage.
+Set your signature under **Settings → General → Collaborative Markdown Review**. T3 writes comments as [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-toolkit#the-basic-syntax) when it can mark the passage without changing the Markdown around it. Line breaks in replies are encoded inside the inline mark. Image comments, ambiguous quotes, and read-only files use local T3 storage.
 
 ## Review history
-The **Resolved** tab in the sidebar shows archived discussions and lets you reopen them. This history belongs to the T3 profile and file path on this device. A sent citation is a separate snapshot in chat.
+The **Resolved** tab keeps completed suggestions with their original diff and lets you reopen their discussions. This history belongs to the T3 profile and file path on this device. A sent citation is a separate snapshot in chat.
 
-**Git tracked changes** asks the agent to preserve a local, file-scoped checkpoint when you send a file-backed citation. Accepting or rejecting a suggestion attaches its prior markup and the decision, so the agent can check for a Git checkpoint after the decision. The agent reports the commit SHA or explains why it skipped the checkpoint. T3 keeps local resolved history whether or not Git tracking is enabled.
+**Git tracked changes** asks the agent for a local, file-scoped checkpoint when you send a file-backed comment. Several attachments for the same file can share a checkpoint. Accepting or rejecting a suggestion attaches its prior markup and the decision, so you can send the citation after deciding. The agent reports the commit SHA or explains why it skipped the checkpoint. The toggle works independently of the **Resolved** tab.
 
 ## Add the Collaborative Markdown Review plugin to your T3 frontend
 Open your custom frontend repository and copy this prompt into your agent:
 
 ```text
-Add Collaborative Markdown Review to this T3 custom frontend. Vendor https://github.com/jcklpe/collaborative-markdown-review.git as a Git submodule under plugins/collaborative-markdown-review. Initialize the submodule for fresh checkouts and pin its commit in this repository.
+Add Collaborative Markdown Review to this T3 custom frontend. Add the plugin at https://github.com/jcklpe/collaborative-markdown-review.git as a Git submodule under plugins/collaborative-markdown-review. Initialize the submodule for fresh checkouts and pin its commit in this repository.
 
 Wire the submodule's apply.sh into the existing build. Run it against fresh T3 source after the frontend's own patches and before compiling the web frontend. Use the exact version from About T3 Code, including any nightly suffix.
 
