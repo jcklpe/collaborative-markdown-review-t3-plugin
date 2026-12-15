@@ -12,10 +12,13 @@ The command prints a generated frontend folder. In T3 Code, choose **View → Us
 
 Open a Markdown file in the rendered preview and enable **Review mode**. Use **Comment on selection** to queue feedback in the T3 composer or write an attributed comment into the file. Existing threads appear below the preview and support replies and attaching the entire thread to the composer. The standard T3 file-review attachment carries the path, selected text, and range when available.
 
-Document writes currently require a single-line comment and an unambiguous, plain-text source selection. Existing thread replies are appended to the same source line. Review mode uses simple Markdown styling for suggestion marks and keeps task checkboxes display-only. Accept/reject controls and direct navigation from a sent attachment to the exact passage are still open.
+Document writes currently require a single-line comment and an unambiguous, plain-text source selection. Existing thread replies are appended to the same source line. Review mode uses simple Markdown styling for suggestion marks and keeps task checkboxes display-only. Accept and Reject resolve suggestions and remove their attached rationale thread. Direct navigation from a sent attachment to the exact passage are still open.
 
 Run the parser tests with Node.js 22.18 or later:
 
 ```sh
 node --experimental-strip-types --test src/criticMarkup.test.ts
 ```
+
+## Reviewing with an agent in T3
+Ask the agent to edit the Markdown file using attributed CriticMarkup. For example, `{author="Agent"~~existing wording~>proposed wording~~}` adds a proposal. To reply to an existing discussion, append `{author="Agent">>Reply text<<}` immediately after the last comment on the same source line. T3 displays the reply in the thread when it reads the updated file. You can reply from Review mode or attach the thread to your next chat message to ask the agent to respond. Acceptance and rejection apply the correct text and remove the proposal's attached rationale and replies, matching the review dialect. Keep discussions that should outlive a decision in a separate anchored thread.

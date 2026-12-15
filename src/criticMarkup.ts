@@ -119,3 +119,16 @@ export function commentMarkup(text: string, author: string): string | undefined 
   const date = new Date().toISOString().slice(0, 10);
   return `{author="${author}" date="${date}">>${payload}<<}`;
 }
+
+export function resolveSuggestion(source: string, mark: Mark, accept: boolean): string | undefined {
+  if (mark.kind !== "add" && mark.kind !== "delete" && mark.kind !== "replace") return undefined;
+  const marks = parseMarks(source);
+  const current = marks.find((candidate) => candidate.start === mark.start && candidate.end === mark.end);
+  if (!current || current.kind !== mark.kind || current.text !== mark.text || current.replacement !== mark.replacement) return undefined;
+  const replacement = mark.kind === "add" ? (accept ? mark.text : "")
+    : mark.kind === "delete" ? (accept ? "" : mark.text)
+    : (accept ? mark.replacement ?? "" : mark.text);
+  const thread = commentThreads(source, marks).find(({ anchor }) => anchor?.start === mark.start);
+  const end = thread?.comments.at(-1)?.end ?? mark.end;
+  return source.slice(0, mark.start) + replacement + source.slice(end);
+}

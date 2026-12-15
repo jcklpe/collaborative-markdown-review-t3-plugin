@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { commentMarkup, commentThreads, lineAt, parseMarks, previewMarkdown, uniquePassage } from "./criticMarkup";
+import { commentMarkup, commentThreads, lineAt, parseMarks, previewMarkdown, resolveSuggestion, uniquePassage } from "./criticMarkup";
 
 type Citation = { quote: string; text: string; startLine: number; endLine: number };
 
@@ -19,6 +19,7 @@ export function MarkdownReview({
   const [status, setStatus] = useState("");
   const surface = useRef<HTMLDivElement>(null);
   const marks = useMemo(() => review ? parseMarks(source) : [], [review, source]);
+  const suggestions = marks.filter((mark) => mark.kind === "add" || mark.kind === "delete" || mark.kind === "replace");
   const threads = useMemo(() => commentThreads(source, marks), [source, marks]);
   const markdown = useMemo(() => review ? previewMarkdown(source, marks, threads) : source, [review, source, marks, threads]);
 
@@ -108,6 +109,36 @@ export function MarkdownReview({
         </div>
       )}
       <div className="flex min-h-0 flex-1 flex-col" ref={surface}>{render(markdown, review)}</div>
+      {review && suggestions.length > 0 && (
+        <aside className="max-h-[30vh] shrink-0 space-y-2 overflow-auto border-t p-4" aria-label="Suggested edits">
+          <h2 className="text-sm font-medium">Suggested edits</h2>
+          {suggestions.map((mark) => {
+            const rationale = threads.find(({ anchor }) => anchor?.start === mark.start);
+            return (
+              <article className="space-y-1 rounded border p-2 text-sm" key={mark.start}>
+                <p className="text-xs font-medium">{mark.author ?? "Unattributed"} · Line {lineAt(source, mark.start)}</p>
+                {mark.kind !== "add" && <del className="block">{mark.text}</del>}
+                {mark.kind !== "delete" && <ins className="block">{mark.replacement ?? mark.text}</ins>}
+                {rationale?.comments.map((comment) => (
+                  <p key={comment.start}>{comment.author ?? "Unattributed"}: {comment.text}</p>
+                ))}
+                {!readOnly && <div className="flex gap-2">
+                  {[true, false].map((accept) => (
+                    <button className={button} type="button" key={String(accept)} onClick={() => {
+                      const next = resolveSuggestion(source, mark, accept);
+                      if (next === undefined || !onSave(source, next)) {
+                        setStatus("The file changed. Review the updated suggestion first.");
+                        return;
+                      }
+                      setStatus(accept ? "Suggestion accepted." : "Suggestion rejected.");
+                    }}>{accept ? "Accept" : "Reject"}</button>
+                  ))}
+                </div>}
+              </article>
+            );
+          })}
+        </aside>
+      )}
       {review && threads.length > 0 && (
         <aside className="max-h-[35vh] shrink-0 space-y-3 overflow-auto border-t p-4" aria-label="Document comment threads">
           <h2 className="text-sm font-medium">Comment threads</h2>
