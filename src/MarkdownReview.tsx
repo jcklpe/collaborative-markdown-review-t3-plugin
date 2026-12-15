@@ -3,6 +3,7 @@ import { CheckIcon } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { readLocalStorageValue, useLocalStorage } from "~/hooks/useLocalStorage";
 import { Button } from "../ui/button";
+import { Switch } from "../ui/switch";
 import {
   appendReviewComment,
   commentMarkup,
@@ -25,7 +26,7 @@ import { MarkdownReviewSelection, reviewTarget } from "./MarkdownReviewSelection
 import { MarkdownReviewIcon, type ReviewIconVariant } from "./MarkdownReviewIcon";
 import { ReviewMessage, ReviewQuote, ReviewTimestamp } from "./MarkdownReviewMessage";
 import { formatReviewCitation } from "./markdownReviewCitation";
-import { useReviewAuthor } from "./markdownReviewPreferences";
+import { useReviewAuthor, useReviewGitCheckpoints } from "./markdownReviewPreferences";
 import "./markdownReview.css";
 
 type Citation = {
@@ -86,9 +87,11 @@ export function MarkdownReview({
   const [showReviewPane, setShowReviewPane] = useState(false);
   const [reviewIcon, setReviewIcon] = useState<ReviewIconVariant>("rounded");
   const paneId = useId();
+  const checkpointLabelId = useId();
   const [selectedReview, setSelectedReview] = useState<{ offset: number }>();
   const pane = useRef<HTMLDivElement>(null);
   const [author] = useReviewAuthor();
+  const [gitCheckpoints, setGitCheckpoints] = useReviewGitCheckpoints();
   const [undo, setUndo] = useState<ReviewChange>();
   const [status, setStatus] = useState("");
   const [surface, setSurface] = useState<HTMLDivElement | null>(null);
@@ -368,7 +371,8 @@ export function MarkdownReview({
         )}
         <Button
           variant="ghost"
-          size="xs"
+          size="sm"
+          className="h-10"
           aria-expanded={showReviewPane}
           aria-controls={showReviewPane ? paneId : undefined}
           onClick={() => setShowReviewPane(!showReviewPane)}
@@ -416,22 +420,34 @@ export function MarkdownReview({
             label="Document review"
             resizeLabel="Resize document review"
           >
-            <div id={paneId} ref={pane} className="min-h-0 min-w-0 flex-1 overflow-auto">
-              <div className="space-y-3 p-3">
-                {openEntries.length === 0 && (
-                  <p className="text-sm text-muted-foreground">No comments or suggested edits.</p>
-                )}
-                {openEntries.map((entry, index) => (
-                  <ReviewCard
-                    key={entry.offset < 0 ? entry.local?.id : entry.offset}
-                    entry={entry}
-                    number={index + 1}
-                    source={source}
-                    selected={selectedReview?.offset === entry.offset}
-                    onPost={(quote, text, source) => postComment({ entry, quote, text, source })}
-                    onAction={(action) => reviewAction(entry, action)}
-                  />
-                ))}
+            <div id={paneId} className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
+                <span id={checkpointLabelId} className="text-xs font-medium">Git review checkpoints</span>
+                <Switch
+                  size="sm"
+                  checked={gitCheckpoints}
+                  onCheckedChange={setGitCheckpoints}
+                  aria-labelledby={checkpointLabelId}
+                  title="Ask for a local Git commit when sending a comment saved in the file"
+                />
+              </div>
+              <div ref={pane} className="min-h-0 flex-1 overflow-auto">
+                <div className="space-y-3 p-3">
+                  {openEntries.length === 0 && (
+                    <p className="text-sm text-muted-foreground">No comments or suggested edits.</p>
+                  )}
+                  {openEntries.map((entry, index) => (
+                    <ReviewCard
+                      key={entry.offset < 0 ? entry.local?.id : entry.offset}
+                      entry={entry}
+                      number={index + 1}
+                      source={source}
+                      selected={selectedReview?.offset === entry.offset}
+                      onPost={(quote, text, source) => postComment({ entry, quote, text, source })}
+                      onAction={(action) => reviewAction(entry, action)}
+                    />
+                  ))}
+                </div>
               </div>
             </div>
           </FileExplorerPane>
@@ -447,7 +463,8 @@ export function MarkdownReview({
             <Button
               key={variant}
               type="button"
-              size="xs"
+              size="sm"
+              className="h-10"
               variant={reviewIcon === variant ? "secondary" : "ghost"}
               aria-label={variant === "rounded" ? "Use rounded review icon" : "Use angular review icon"}
               aria-pressed={reviewIcon === variant}
