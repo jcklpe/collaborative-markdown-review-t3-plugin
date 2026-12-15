@@ -1,0 +1,386 @@
+diff --git a/apps/web/src/components/files/FileExplorerPane.tsx b/apps/web/src/components/files/FileExplorerPane.tsx
+index 813cd375..0a3c1501 100644
+--- a/apps/web/src/components/files/FileExplorerPane.tsx
++++ b/apps/web/src/components/files/FileExplorerPane.tsx
+@@ -22,6 +22,7 @@ export function FileExplorerPane({
+   defaultWidthFraction,
+   minWidth = MIN_WIDTH,
+   resizeLabel,
++  label,
+ }: {
+   resizable: boolean;
+   children: ReactNode;
+@@ -30,6 +31,7 @@ export function FileExplorerPane({
+   defaultWidthFraction?: number;
+   minWidth?: number;
+   resizeLabel?: string;
++  label?: string;
+ }) {
+   const gt = useGT();
+   const [maxWidth, setMaxWidth] = useState(MAX_WIDTH);
+@@ -63,7 +65,7 @@ export function FileExplorerPane({
+         measure();
+         return observeResize(row, measure);
+       }}
+-      aria-label={gt`File explorer`}
++      aria-label={label ?? gt`File explorer`}
+       className={cn(
+         "relative flex min-h-0 min-w-0 shrink-0 bg-background",
+         resizable ? "border-l border-border/60" : "flex-1",
+diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/components/files/FilePreviewPanel.tsx
+--- a/apps/web/src/components/files/FilePreviewPanel.tsx
++++ b/apps/web/src/components/files/FilePreviewPanel.tsx
+@@ -82,7 +82,8 @@
+ import { cn } from "~/lib/utils";
+ import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
+ import type { ChatFileAttachment } from "~/types";
+-import { isHostPath } from "@t3tools/shared/path";
++import { isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
++import { useProjects } from "~/state/entities";
+ import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+ import { ScrollArea } from "~/components/ui/scroll-area";
+ import { stackedThreadToast, toastManager } from "~/components/ui/toast";
+@@ -110,6 +111,8 @@
+ import { FileBreadcrumbs } from "./FileBreadcrumbs";
+ import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
+ import { ChunkedMarkdown } from "./ChunkedMarkdown";
++import { MarkdownReview } from "./MarkdownReview";
++import { savedReviewSectionPrefix } from "./markdownReviewPreferences";
+ import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
+ import { splitMarkdown } from "@t3tools/shared/markdownChunks";
+ import {
+@@ -1250,14 +1253,15 @@
+   cwd,
+   relativePath,
+   contents,
++  composerDraftTarget,
+   threadRef,
+   workspaceMutationId,
+   readOnly,
++  canUseRegisteredWorkspace,
+   onPendingChange,
+ }: Omit<
+   EditableFileSurfaceProps,
+   | "resolvedTheme"
+-  | "composerDraftTarget"
+   | "revealLine"
+   | "revealRequestId"
+   | "wordWrap"
+@@ -1266,30 +1270,125 @@
+ > & {
+   threadRef: ScopedThreadRef;
+   readOnly: boolean;
++  canUseRegisteredWorkspace: boolean;
+   workspaceMutationId: string | null;
+ }) {
+-  const saveTarget = { environmentId, cwd, relativePath };
+-  useFileSaveSession(saveTarget, onPendingChange);
++  const absolutePath = resolvePathLinkTarget(relativePath, cwd);
++  const projects = useProjects();
++  const localHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
++  // Keep the preview in this thread, but use the owning workspace's guarded file save session.
++  const roots =
++    readOnly && canUseRegisteredWorkspace && localHost
++      ? projects
++          .filter(
++            (project) => project.environmentId === environmentId && project.archivedAt == null,
++          )
++          .flatMap((project) => [
++            project.workspaceRoot,
++            ...(project.trackedFolders ?? []).map((folder) => folder.path),
++          ])
++          .sort((a, b) => b.length - a.length)
++      : [];
++  let registered: { cwd: string; relativePath: string } | undefined;
++  for (const root of roots) {
++    const path = workspaceRelativeFilePath(absolutePath, root);
++    if (!path || path === ".") continue;
++    registered = { cwd: root, relativePath: path };
++    break;
++  }
++  const workspaceFile = useProjectFileQuery(
++    environmentId,
++    registered?.cwd ?? cwd,
++    registered?.relativePath ?? null,
++    Boolean(registered),
++  );
++  useAtomMount(
++    registered
++      ? revisionedQuery(
++          getProjectFileQueryAtom(environmentId, registered.cwd, registered.relativePath),
++          workspaceMutationId,
++        )
++      : NO_FILE_REVISION_ATOM,
++  );
++  const workspaceData =
++    workspaceFile.error === null && !workspaceFile.data?.readOnly && !workspaceFile.data?.truncated
++      ? workspaceFile.data
++      : null;
++  const reviewSource = workspaceData?.contents ?? contents;
++  const writable = !readOnly || Boolean(registered && workspaceData);
++  const saveTarget = { environmentId, ...(registered ?? { cwd, relativePath }) };
++  const onReviewPending = useStableCallback((_path: string, pending: boolean) =>
++    onPendingChange(relativePath, pending),
++  );
++  useFileSaveSession(saveTarget, onReviewPending);
++  const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
+   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
+-  const onTaskListChange = readOnly
+-    ? undefined
+-    : ({ markerOffset, checked }: { readonly markerOffset: number; readonly checked: boolean }) => {
+-        const currentContents =
+-          getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? contents;
+-        const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
+-        if (nextContents === currentContents) return;
+-        setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
+-        changeFileSaveSession(saveTarget, nextContents);
+-      };
++
++  function saveReview(expected: string, next: string) {
++    if (!writable) return false;
++    const { cwd, relativePath } = saveTarget;
++    const current = getProjectFileContents(environmentId, cwd, relativePath) ?? reviewSource;
++    if (current !== expected) return false;
++    setProjectFileQueryData(environmentId, cwd, relativePath, next);
++    changeFileSaveSession(saveTarget, next);
++    return true;
++  }
++
++  const onTaskListChange = writable
++    ? ({ markerOffset, checked }: { readonly markerOffset: number; readonly checked: boolean }) => {
++        const current =
++          getProjectFileContents(environmentId, saveTarget.cwd, saveTarget.relativePath) ??
++          reviewSource;
++        const next = setMarkdownTaskChecked(current, markerOffset, checked);
++        if (next !== current) saveReview(current, next);
++      }
++    : undefined;
+
+   return (
+-    <ChunkedMarkdown
+-      {...splitMarkdown(contents, undefined, { math, mathHtmlBlocks: true })}
+-      cwd={cwd}
+-      relativePath={relativePath}
+-      threadRef={threadRef}
+-      workspaceMutationId={workspaceMutationId}
+-      onTaskListChange={onTaskListChange}
++    <MarkdownReview
++      source={reviewSource}
++      documentId={JSON.stringify([environmentId, absolutePath])}
++      readOnly={!writable}
++      onSave={saveReview}
++      onCite={({ quote, text, startLine, endLine, savedToFile }) => {
++        const citation = buildFileReviewComment({
++          id: nextFileCommentId(),
++          filePath: relativePath,
++          startLine,
++          endLine,
++          text:
++            text +
++            "\n\nWhen writing CriticMarkup suggestions or replies, sign the mark with your actual provider and model in the author attribute. Keep replies on the same source line as the mark or preceding comment.",
++          contents: reviewSource,
++        });
++        addReviewComment(composerDraftTarget, {
++          ...citation,
++          ...(savedToFile ? { sectionId: savedReviewSectionPrefix + absolutePath } : {}),
++          ...(startLine === 0
++            ? { rangeLabel: "Rendered selection", startIndex: -1, endIndex: -1 }
++            : {}),
++          diff: quote,
++          fenceLanguage: "text",
++        });
++      }}
++      render={({ markdown, sourceOffset }) => (
++        <ChunkedMarkdown
++          {...splitMarkdown(markdown, undefined, { math, mathHtmlBlocks: true })}
++          cwd={cwd}
++          relativePath={relativePath}
++          threadRef={threadRef}
++          workspaceMutationId={workspaceMutationId}
++          onTaskListChange={
++            onTaskListChange &&
++            (({ markerOffset, checked }) => {
++              const originalOffset = sourceOffset(markerOffset);
++              if (originalOffset !== undefined) {
++                onTaskListChange({ markerOffset: originalOffset, checked });
++              }
++            })
++          }
++        />
++      )}
+     />
+   );
+ }
+@@ -2024,7 +2123,9 @@
+                 cwd={cwd}
+                 relativePath={relativePath}
+                 threadRef={threadRef}
++                composerDraftTarget={composerDraftTarget}
+                 contents={file.data.contents}
++                canUseRegisteredWorkspace={isHostFile && canWriteFiles && !file.data.truncated}
+                 // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
+                 workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
+                 readOnly={
+diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
+--- a/apps/web/src/components/settings/SettingsPanels.tsx
++++ b/apps/web/src/components/settings/SettingsPanels.tsx
+@@ -2,6 +2,7 @@
+ import { m as resolveMessage } from "~/i18n/messages";
+ import { useAtomValue } from "@effect/atom-react";
+ import { NotificationSettings } from "./NotificationSettings";
++import { useReviewAuthor, useReviewGitCheckpoints } from "../files/markdownReviewPreferences";
+ import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
+ import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+ import { PRIVACY_POLICY_URL } from "../../legalLinks";
+@@ -879,6 +880,8 @@
+   const setting = useSearchableSetting();
+   const settings = useScopedSettings();
+   const updateSettings = useUpdateScopedSettings();
++  const [reviewAuthor, setReviewAuthor] = useReviewAuthor();
++  const [reviewGitCheckpoints, setReviewGitCheckpoints] = useReviewGitCheckpoints();
+   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
+     readLastEnabledProjectGroupingMode(),
+   );
+@@ -888,6 +891,36 @@
+
+   return (
+     <SettingsPageContainer>
++      <SettingsSection id="markdown-review" title={gt`Markdown review`}>
++        <SettingsRow
++          title={gt`Review author name`}
++          description={gt`Name used to sign your Markdown comments on this device.`}
++          devicePreference
++          control={
++            <Input
++              aria-label={gt`Review author name`}
++              autoComplete="name"
++              placeholder={gt`You`}
++              value={reviewAuthor}
++              onChange={(event) => setReviewAuthor(event.target.value)}
++              className="w-full sm:w-48"
++            />
++          }
++        />
++        <SettingsRow
++          title={gt`Ask for Git review checkpoints`}
++          description={gt`When you send a comment saved in Markdown, ask the agent to make a local commit of the tracked file before acting on the review.`}
++          devicePreference
++          control={
++            <Switch
++              checked={reviewGitCheckpoints}
++              onCheckedChange={setReviewGitCheckpoints}
++              aria-label={gt`Ask for Git review checkpoints`}
++            />
++          }
++        />
++      </SettingsSection>
++
+       <SettingsSection id="notifications" title={gt`Notifications`}>
+         <NotificationSettings />
+         <SettingsRow
+diff --git a/apps/web/src/lib/composerContextRecords.ts b/apps/web/src/lib/composerContextRecords.ts
+--- a/apps/web/src/lib/composerContextRecords.ts
++++ b/apps/web/src/lib/composerContextRecords.ts
+@@ -1,3 +1,7 @@
++import {
++  readReviewGitCheckpoints,
++  savedReviewSectionPrefix,
++} from "~/components/files/markdownReviewPreferences";
+ import {
+   capitalizeTerm,
+   sourceControlClients,
+@@ -621,6 +625,12 @@
+     : { ...base, kind: "file" };
+ }
+
++const legacyReviewCheckpointRequest =
++  "\n\nReview checkpoint request: Before acting on these comments, follow the repository’s commit rules and use the commit-work skill if available. Verify the cited markup and comment are still on disk. If the file is tracked and the changes in it belong to this review, checkpoint just the annotated file in a local, path-scoped Git commit. Preserve unrelated staged work. Make at most one checkpoint per file in this message. Report the SHA, or why no checkpoint was made.";
++
++const reviewCheckpointRequest =
++  "\n\nGit review checkpoint: Before editing, check repository rules and verify the cited markup is on disk. If the tracked file contains only this review’s changes, run `git --literal-pathspecs commit --only -m \"Checkpoint Markdown review\" -- <file>` from the repository root, with the one quoted repository-relative path. Keep it local. Report the SHA or why you skipped it.";
++
+ export function buildMessageContext(input: {
+   terminalContexts: ReadonlyArray<TerminalContextDraft>;
+   reviewComments: ReadonlyArray<ReviewCommentContext>;
+@@ -635,9 +645,31 @@
+       attachment.type === "image" ? [attachment.id] : [],
+     ),
+   );
++  const requestCheckpoints = readReviewGitCheckpoints();
++  const checkpointFiles = new Set<string>();
++  const reviewRecords = input.reviewComments.map((comment) => {
++    const record = reviewCommentContextRecord(comment);
++    if (!record.sectionId.startsWith(savedReviewSectionPrefix)) return record;
++    // A queued message edited back into a draft may already contain an earlier request.
++    const previous = [reviewCheckpointRequest, legacyReviewCheckpointRequest].find((suffix) =>
++      record.text.endsWith(suffix),
++    );
++    const commentText = previous ? record.text.slice(0, -previous.length) : record.text;
++    if (!requestCheckpoints || checkpointFiles.has(record.sectionId)) {
++      return { ...record, text: commentText };
++    }
++    checkpointFiles.add(record.sectionId);
++    return {
++      ...record,
++      text: clampContextText(
++        commentText,
++        COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS - reviewCheckpointRequest.length,
++      ) + reviewCheckpointRequest,
++    };
++  });
+   const records: ComposerContextRecord[] = [
+     ...input.terminalContexts.map(terminalContextRecord),
+-    ...input.reviewComments.map(reviewCommentContextRecord),
++    ...reviewRecords,
+     ...(input.threadContexts ?? []),
+     ...(input.environmentContexts ?? []),
+     ...(input.replyTo ? [input.replyTo] : []),
+diff --git a/apps/web/src/lib/selectionActions.ts b/apps/web/src/lib/selectionActions.ts
+--- a/apps/web/src/lib/selectionActions.ts
++++ b/apps/web/src/lib/selectionActions.ts
+@@ -62,6 +62,7 @@
+   getActionElement,
+   restoreAfterScroll = false,
+   immediateMultiClick = false,
++  selectableAction,
+   onSelection,
+   onDismiss,
+ }: {
+@@ -73,6 +74,7 @@
+    * interval. The action must then sit clear of the spot where a following click lands.
+    */
+   immediateMultiClick?: boolean;
++  selectableAction?: (control: Element) => boolean;
+   onSelection: () => void;
+   onDismiss: (reason: "interaction" | "cancel") => void;
+ }) {
+@@ -136,7 +138,8 @@
+   const onSelectionStart = (event: PointerEvent) => {
+     if (!event.isPrimary) return;
+     const target = event.target as Element | null;
+-    if (target?.closest("button, [role=button]")) return;
++    const control = target?.closest("button, [role=button]");
++    if (control && !selectableAction?.(control)) return;
+     gestureActive = event.button === 0 && !event.defaultPrevented;
+     dismissed = !gestureActive;
+   };
+diff --git a/packages/shared/src/markdownHast.ts b/packages/shared/src/markdownHast.ts
+index e09ffca1..00bc3386 100644
+--- a/packages/shared/src/markdownHast.ts
++++ b/packages/shared/src/markdownHast.ts
+@@ -222,7 +222,14 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
+     ],
+     blockquote: [...(defaultSchema.attributes?.blockquote ?? []), "dataAlert"],
+     // Spaces typed at the start of a user's line (keepLeadingWhitespace).
+-    span: [...(defaultSchema.attributes?.span ?? []), "dataLeadingWhitespace"],
++    span: [
++      ...(defaultSchema.attributes?.span ?? []),
++      "dataLeadingWhitespace",
++      ["dataT3ReviewMark", "addition", "deletion", "highlight", "comment"],
++      ["dataT3ReviewTarget", /^\d+$/],
++      ["role", "button"],
++      ["tabIndex", 0],
++    ],
+     div: [...(defaultSchema.attributes?.div ?? []), ...CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES],
+     a: [...(defaultSchema.attributes?.a ?? []), "dataPullRequestAutolink"],
+     img: [

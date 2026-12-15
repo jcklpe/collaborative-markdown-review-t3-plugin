@@ -1,0 +1,118 @@
+.t3-markdown-review {
+  --review-remove-ink: #861c24;
+  --review-remove-paper: #fce4e6;
+  --review-add-ink: #185331;
+  --review-add-paper: #e3f6ea;
+}
+
+.t3-markdown-review [data-t3-review-mark="deletion"] {
+  color: var(--review-remove-ink);
+  background-color: var(--review-remove-paper);
+  text-decoration: line-through currentColor;
+}
+
+.t3-markdown-review [data-t3-review-mark="addition"] {
+  color: var(--review-add-ink);
+  background-color: var(--review-add-paper);
+  text-decoration: underline currentColor;
+  text-underline-offset: 0.16em;
+}
+
+.t3-markdown-review [data-t3-review-mark="highlight"] {
+  color: #5e470e;
+  background-color: #f9edc7;
+}
+
+.t3-markdown-review [data-t3-review-mark="comment"] {
+  margin-inline-start: 0.25rem;
+  padding-inline: 0.25rem;
+  border-radius: 0.25rem;
+  background-color: var(--muted);
+  color: var(--foreground);
+  font-size: 0.75rem;
+}
+
+.t3-markdown-review [data-t3-review-target] {
+  cursor: pointer;
+}
+
+.t3-markdown-review [data-t3-review-target]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.t3-markdown-review ::highlight(t3-markdown-comment) {
+  background-color: color-mix(in srgb, var(--primary) 32%, transparent);
+}
+
+.t3-markdown-review [data-review-avatar] {
+  --robot-face: #eff2fa;
+  --robot-ink: #343c6b;
+  color: var(--robot-ink);
+  background-color: #dde2f5;
+}
+
+.t3-markdown-review [data-review-avatar="codex"] {
+  --robot-face: #edfbf6;
+  --robot-ink: #165447;
+  background-color: #cdebe1;
+}
+
+.t3-markdown-review [data-review-avatar="claude"] {
+  --robot-face: #fff6e9;
+  --robot-ink: #803d2c;
+  background-color: #f4d4bf;
+}
+
+.t3-review-robot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 16px;
+  height: 12px;
+  margin-top: 3px;
+  border: 1.5px solid currentColor;
+  border-radius: 4px;
+  background: var(--robot-face);
+  box-shadow: -2px 0 currentColor, 2px 0 currentColor;
+}
+
+.t3-review-robot::before {
+  position: absolute;
+  top: -6px;
+  left: 50%;
+  width: 1px;
+  height: 5px;
+  transform: translateX(-50%);
+  background: currentColor;
+  content: "";
+}
+
+.t3-review-robot i {
+  width: 2.5px;
+  height: 2.5px;
+  border-radius: 0.5px;
+  background: currentColor;
+}
+
+[data-review-avatar="claude"] .t3-review-robot {
+  border-radius: 8px;
+}
+
+[data-review-avatar="claude"] .t3-review-robot i {
+  border-radius: 50%;
+}
+
+[data-review-avatar="claude"] .t3-review-robot::after {
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  background: currentColor;
+  content: "";
+}
