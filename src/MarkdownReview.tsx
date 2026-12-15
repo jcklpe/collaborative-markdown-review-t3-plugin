@@ -2,15 +2,6 @@ import * as Schema from "effect/Schema";
 import { CheckIcon, PanelRightIcon } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { readLocalStorageValue, useLocalStorage } from "~/hooks/useLocalStorage";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogPopup,
-  AlertDialogTitle,
-} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import {
   appendReviewComment,
@@ -36,59 +27,41 @@ import "./markdownReview.css";
 
 type Citation = { quote: string; text: string; startLine: number; endLine: number };
 type ReviewAction = "accept" | "reject" | "resolve";
-const actionTitles: Record<ReviewAction, string> = {
-  accept: "Accept suggestion?",
-  reject: "Reject suggestion?",
-  resolve: "Resolve discussion?",
-};
-const actionLabels: Record<ReviewAction, string> = {
-  accept: "Accept",
-  reject: "Reject",
-  resolve: "Resolve",
+type ReviewChange = {
+  offset: number;
+  file?: { before: string; after: string };
+  local?: { id: string; before: LocalDiscussion | undefined; after: LocalDiscussion | undefined };
 };
 
-function actionDescription(action: ReviewAction, readOnly: boolean, canExport: boolean) {
-  if (action === "resolve") {
-    return readOnly
-      ? "Remove the discussion and its highlight from your preview."
-      : "Remove the discussion and its highlight from review. The passage stays in the file.";
-  }
-  if (!readOnly)
-    return "Apply this decision to the Markdown file. This also removes the suggestion’s inline discussion.";
-  return canExport
-    ? "This file is open read-only. Download a copy with this decision applied."
-    : "Open the complete file in a writable workspace to apply this decision.";
-}
-const historySchema = Schema.Array(
-  Schema.Struct({
-    id: Schema.String,
-    quote: Schema.String,
-    target: Schema.optionalKey(
-      Schema.Struct({
-        kind: Schema.Literals(["mark", "text"]),
-        text: Schema.String,
-        before: Schema.String,
-        after: Schema.String,
-      }),
-    ),
-    comments: Schema.Array(
-      Schema.Struct({
-        id: Schema.String,
-        text: Schema.String,
-        author: Schema.optionalKey(Schema.String),
-        date: Schema.optionalKey(Schema.String),
-      }),
-    ),
-    resolved: Schema.Boolean,
-  }),
-);
+const localDiscussionSchema = Schema.Struct({
+  id: Schema.String,
+  quote: Schema.String,
+  target: Schema.optionalKey(
+    Schema.Struct({
+      kind: Schema.Literals(["mark", "text"]),
+      text: Schema.String,
+      before: Schema.String,
+      after: Schema.String,
+    }),
+  ),
+  comments: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      text: Schema.String,
+      author: Schema.optionalKey(Schema.String),
+      date: Schema.optionalKey(Schema.String),
+    }),
+  ),
+  resolved: Schema.Boolean,
+});
+const historySchema = Schema.Array(localDiscussionSchema);
+const sameDiscussion = Schema.toEquivalence(Schema.UndefinedOr(localDiscussionSchema));
 const emptyHistory: readonly LocalDiscussion[] = [];
 
 export function MarkdownReview({
   source,
   documentId,
   readOnly,
-  onExport,
   onSave,
   onCite,
   render,
@@ -96,7 +69,6 @@ export function MarkdownReview({
   source: string;
   documentId: string;
   readOnly: boolean;
-  onExport?: ((contents: string) => void) | undefined;
   onSave: (expected: string, next: string) => boolean;
   onCite: (citation: Citation) => void;
   render: (preview: ReturnType<typeof previewMarkdown>) => ReactNode;
@@ -106,11 +78,7 @@ export function MarkdownReview({
   const [selectedReview, setSelectedReview] = useState<{ offset: number }>();
   const pane = useRef<HTMLDivElement>(null);
   const [author] = useReviewAuthor();
-  const [pending, setPending] = useState<{
-    entry: ReviewEntry;
-    action: ReviewAction;
-    source: string;
-  }>();
+  const [undo, setUndo] = useState<ReviewChange>();
   const [status, setStatus] = useState("");
   const [surface, setSurface] = useState<HTMLDivElement | null>(null);
   const historyKey = `markdownEditingT3Plugin.history.v1:${documentId}`;
@@ -266,74 +234,103 @@ export function MarkdownReview({
     return undefined;
   }
 
-  function resolveDiscussion(entry: ReviewEntry): string {
-    const fileEntry = fileEntries.find((item) => item.offset === entry.offset);
-    if (fileEntry && !readOnly) {
-      const next = resolveCommentThread(source, fileEntry);
-      if (next === undefined || !onSave(source, next))
-        return "The file changed. Review the discussion again.";
-      if (entry.local) updateHistory(entry.local, (current) => ({ ...current, resolved: true }));
-      return "Discussion resolved. File save queued.";
-    }
-
-    if (fileEntry) {
-      // A read-only file keeps its markup. Remember the local dismissal to hide it next time.
-      const thread = localDiscussion(entry, entry.anchor?.text ?? "", undefined);
-      const saved = updateHistory(thread, (current) => ({ ...current, resolved: true }));
-      if (!saved.some((item) => item.id === thread.id && item.resolved))
-        return "T3 couldn’t resolve the discussion.";
-    } else if (entry.local) {
-      const id = entry.local.id;
-      setHistory((current) => current.filter((item) => item.id !== id));
-      if (
-        readLocalStorageValue(historyKey, emptyHistory, historySchema).some(
-          (item) => item.id === id,
-        )
-      ) {
-        return "T3 couldn’t remove the local discussion.";
-      }
-    }
-    return "Discussion resolved.";
-  }
-
-  function confirmReviewAction() {
-    if (!pending) return;
-    setPending(undefined);
-    const { entry, action, source: expected } = pending;
-    if (source !== expected) {
-      setStatus("The file changed. Review the passage and try again.");
-      return;
-    }
-    if (action === "resolve") {
-      if (entry.suggestion) return;
-      setStatus(resolveDiscussion(entry));
-      setSelectedReview(undefined);
-      return;
-    }
-    if (!entry.suggestion) return;
-    const next = resolveSuggestion(source, entry.suggestion, action === "accept");
-    if (next === undefined) {
-      setStatus("The file changed. Review the updated suggestion first.");
-      return;
-    }
-    if (readOnly) {
-      onExport?.(next);
-      return;
-    }
-    if (!onSave(source, next)) {
-      setStatus("The file changed. Review the updated suggestion first.");
-      return;
-    }
-    if (entry.local) updateHistory(entry.local, (current) => ({ ...current, resolved: true }));
-    setSelectedReview(undefined);
-    setStatus(
-      action === "accept"
-        ? "Suggestion accepted. File save queued."
-        : "Suggestion rejected. File save queued.",
+  function replaceDiscussion(
+    id: string,
+    expected: LocalDiscussion | undefined,
+    next: LocalDiscussion | undefined,
+  ): boolean {
+    let matched = false;
+    setHistory((items) => {
+      const present = items.find((item) => item.id === id);
+      if (!sameDiscussion(present, expected)) return items;
+      matched = true;
+      if (!next) return items.filter((item) => item.id !== id);
+      return present ? items.map((item) => (item.id === id ? next : item)) : [...items, next];
+    });
+    const stored = readLocalStorageValue(historyKey, emptyHistory, historySchema);
+    return (
+      matched &&
+      sameDiscussion(
+        stored.find((item) => item.id === id),
+        next,
+      )
     );
   }
 
-  const exporting = pending && pending.action !== "resolve" && readOnly;
+  function applyChange(change: ReviewChange, reverse = false): boolean {
+    const from = reverse ? "after" : "before";
+    const to = reverse ? "before" : "after";
+    const { file, local } = change;
+    if (file && (readOnly || source !== file[from])) return false;
+    if (local && !replaceDiscussion(local.id, local[from], local[to])) return false;
+    if (file && !onSave(file[from], file[to])) {
+      if (local) replaceDiscussion(local.id, local[to], local[from]);
+      return false;
+    }
+    return true;
+  }
+
+  function reviewAction(entry: ReviewEntry, action: ReviewAction) {
+    const fileEntry = fileEntries.find((item) => item.offset === entry.offset);
+    let next: string | undefined;
+    let dismissed = entry.local;
+    if (action === "resolve") {
+      if (entry.suggestion) return;
+      if (fileEntry && !readOnly) {
+        next = resolveCommentThread(source, fileEntry);
+        if (next === undefined) return;
+      } else if (fileEntry) {
+        // Keep a local dismissal for threads whose original file can't be written here.
+        dismissed = localDiscussion(entry, entry.anchor?.text ?? "", undefined);
+      }
+    } else {
+      if (!entry.suggestion) return;
+      if (readOnly) {
+        setStatus("This file needs a writable T3 workspace.");
+        return;
+      }
+      next = resolveSuggestion(source, entry.suggestion, action === "accept");
+      if (next === undefined) return;
+    }
+
+    const change: ReviewChange = {
+      offset: entry.offset,
+      ...(next !== undefined ? { file: { before: source, after: next } } : {}),
+      ...(dismissed
+        ? {
+            local: {
+              id: dismissed.id,
+              before: entry.local,
+              after: fileEntry ? { ...dismissed, resolved: true } : undefined,
+            },
+          }
+        : {}),
+    };
+    if (!applyChange(change)) {
+      setStatus("The document or discussion changed. Review it and try again.");
+      return;
+    }
+    setUndo(change);
+    setSelectedReview(undefined);
+    const result =
+      action === "resolve"
+        ? "Discussion resolved."
+        : action === "accept"
+          ? "Suggestion accepted."
+          : "Suggestion rejected.";
+    setStatus(change.file ? result + " File save queued." : result);
+  }
+
+  function undoAction() {
+    if (!undo) return;
+    if (!applyChange(undo, true)) {
+      setStatus("The document or discussion changed. Undo could not be applied safely.");
+      return;
+    }
+    setStatus(undo.file ? "Review action undone. File save queued." : "Review action undone.");
+    setUndo(undefined);
+    focusReview(undo.offset);
+  }
 
   return (
     <section
@@ -346,6 +343,11 @@ export function MarkdownReview({
             {status}
           </span>
         )}
+        {undo && (
+          <Button variant="ghost" size="xs" onClick={undoAction}>
+            Undo
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="xs"
@@ -357,31 +359,6 @@ export function MarkdownReview({
           Review
         </Button>
       </div>
-      {pending && (
-        <AlertDialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setPending(undefined);
-          }}
-        >
-          <AlertDialogPopup>
-            <AlertDialogHeader>
-              <AlertDialogTitle>{actionTitles[pending.action]}</AlertDialogTitle>
-              <AlertDialogDescription>
-                {actionDescription(pending.action, readOnly, Boolean(onExport))}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
-              {(!exporting || onExport) && (
-                <Button onClick={confirmReviewAction}>
-                  {exporting ? "Download revised copy" : actionLabels[pending.action]}
-                </Button>
-              )}
-            </AlertDialogFooter>
-          </AlertDialogPopup>
-        </AlertDialog>
-      )}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
           className="flex min-h-0 min-w-0 flex-1 flex-col"
@@ -434,7 +411,7 @@ export function MarkdownReview({
                     source={source}
                     selected={selectedReview?.offset === entry.offset}
                     onPost={(quote, text, source) => postComment({ entry, quote, text, source })}
-                    onAction={(action) => setPending({ entry, action, source })}
+                    onAction={(action) => reviewAction(entry, action)}
                   />
                 ))}
               </div>

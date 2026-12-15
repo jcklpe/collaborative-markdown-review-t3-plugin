@@ -30,7 +30,17 @@ index 813cd375..0a3c1501 100644
 diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/components/files/FilePreviewPanel.tsx
 --- a/apps/web/src/components/files/FilePreviewPanel.tsx
 +++ b/apps/web/src/components/files/FilePreviewPanel.tsx
-@@ -110,6 +110,7 @@
+@@ -82,7 +82,8 @@
+ import { cn } from "~/lib/utils";
+ import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
+ import type { ChatFileAttachment } from "~/types";
+-import { isHostPath } from "@t3tools/shared/path";
++import { isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
++import { useProjects } from "~/state/entities";
+ import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+ import { ScrollArea } from "~/components/ui/scroll-area";
+ import { stackedThreadToast, toastManager } from "~/components/ui/toast";
+@@ -110,6 +111,7 @@
  import { FileBreadcrumbs } from "./FileBreadcrumbs";
  import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
  import { ChunkedMarkdown } from "./ChunkedMarkdown";
@@ -38,7 +48,7 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
  import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
  import { splitMarkdown } from "@t3tools/shared/markdownChunks";
  import {
-@@ -1250,14 +1251,15 @@
+@@ -1250,14 +1252,15 @@
    cwd,
    relativePath,
    contents,
@@ -46,7 +56,7 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
    threadRef,
    workspaceMutationId,
    readOnly,
-+  truncated,
++  canUseRegisteredWorkspace,
    onPendingChange,
  }: Omit<
    EditableFileSurfaceProps,
@@ -55,21 +65,95 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
    | "revealLine"
    | "revealRequestId"
    | "wordWrap"
-@@ -1266,10 +1268,12 @@
+@@ -1266,30 +1269,124 @@
  > & {
    threadRef: ScopedThreadRef;
    readOnly: boolean;
-+  truncated: boolean;
++  canUseRegisteredWorkspace: boolean;
    workspaceMutationId: string | null;
  }) {
-   const saveTarget = { environmentId, cwd, relativePath };
-   useFileSaveSession(saveTarget, onPendingChange);
+-  const saveTarget = { environmentId, cwd, relativePath };
+-  useFileSaveSession(saveTarget, onPendingChange);
++  const absolutePath = resolvePathLinkTarget(relativePath, cwd);
++  const projects = useProjects();
++  const localHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
++  // Keep the preview in this thread, but use the owning workspace's guarded file save session.
++  const roots =
++    readOnly && canUseRegisteredWorkspace && localHost
++      ? projects
++          .filter(
++            (project) => project.environmentId === environmentId && project.archivedAt == null,
++          )
++          .flatMap((project) => [
++            project.workspaceRoot,
++            ...(project.trackedFolders ?? []).map((folder) => folder.path),
++          ])
++          .sort((a, b) => b.length - a.length)
++      : [];
++  let registered: { cwd: string; relativePath: string } | undefined;
++  for (const root of roots) {
++    const path = workspaceRelativeFilePath(absolutePath, root);
++    if (!path || path === ".") continue;
++    registered = { cwd: root, relativePath: path };
++    break;
++  }
++  const workspaceFile = useProjectFileQuery(
++    environmentId,
++    registered?.cwd ?? cwd,
++    registered?.relativePath ?? null,
++    Boolean(registered),
++  );
++  useAtomMount(
++    registered
++      ? revisionedQuery(
++          getProjectFileQueryAtom(environmentId, registered.cwd, registered.relativePath),
++          workspaceMutationId,
++        )
++      : NO_FILE_REVISION_ATOM,
++  );
++  const workspaceData =
++    workspaceFile.error === null && !workspaceFile.data?.readOnly && !workspaceFile.data?.truncated
++      ? workspaceFile.data
++      : null;
++  const reviewSource = workspaceData?.contents ?? contents;
++  const writable = !readOnly || Boolean(registered && workspaceData);
++  const saveTarget = { environmentId, ...(registered ?? { cwd, relativePath }) };
++  const onReviewPending = useStableCallback((_path: string, pending: boolean) =>
++    onPendingChange(relativePath, pending),
++  );
++  useFileSaveSession(saveTarget, onReviewPending);
 +  const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
    const math = useClientSettings((settings) => settings.mathRenderingEnabled);
-   const onTaskListChange = readOnly
-     ? undefined
-@@ -1283,13 +1287,69 @@
-       };
+-  const onTaskListChange = readOnly
+-    ? undefined
+-    : ({ markerOffset, checked }: { readonly markerOffset: number; readonly checked: boolean }) => {
+-        const currentContents =
+-          getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? contents;
+-        const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
+-        if (nextContents === currentContents) return;
+-        setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
+-        changeFileSaveSession(saveTarget, nextContents);
+-      };
++
++  function saveReview(expected: string, next: string) {
++    if (!writable) return false;
++    const { cwd, relativePath } = saveTarget;
++    const current = getProjectFileContents(environmentId, cwd, relativePath) ?? reviewSource;
++    if (current !== expected) return false;
++    setProjectFileQueryData(environmentId, cwd, relativePath, next);
++    changeFileSaveSession(saveTarget, next);
++    return true;
++  }
++
++  const onTaskListChange = writable
++    ? ({ markerOffset, checked }: { readonly markerOffset: number; readonly checked: boolean }) => {
++        const current =
++          getProjectFileContents(environmentId, saveTarget.cwd, saveTarget.relativePath) ??
++          reviewSource;
++        const next = setMarkdownTaskChecked(current, markerOffset, checked);
++        if (next !== current) saveReview(current, next);
++      }
++    : undefined;
 
    return (
 -    <ChunkedMarkdown
@@ -80,33 +164,10 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
 -      workspaceMutationId={workspaceMutationId}
 -      onTaskListChange={onTaskListChange}
 +    <MarkdownReview
-+      source={contents}
-+      documentId={JSON.stringify([environmentId, resolvePathLinkTarget(relativePath, cwd)])}
-+      readOnly={readOnly}
-+      onExport={
-+        readOnly && !truncated
-+          ? (contents) => {
-+              const leaf = relativePath.replaceAll("\\", "/").split("/").at(-1) || "document.md";
-+              const filename = leaf.replace(/(\.[^.]+)$/, ".reviewed$1");
-+              const url = URL.createObjectURL(new Blob([contents], { type: "text/markdown;charset=utf-8" }));
-+              try {
-+                const link = document.createElement("a");
-+                link.href = url;
-+                link.download = filename;
-+                link.click();
-+              } finally {
-+                setTimeout(() => URL.revokeObjectURL(url), 30_000);
-+              }
-+            }
-+          : undefined
-+      }
-+      onSave={(expected, next) => {
-+        const current = getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? contents;
-+        if (readOnly || current !== expected) return false;
-+        setProjectFileQueryData(environmentId, cwd, relativePath, next);
-+        changeFileSaveSession(saveTarget, next);
-+        return true;
-+      }}
++      source={reviewSource}
++      documentId={JSON.stringify([environmentId, absolutePath])}
++      readOnly={!writable}
++      onSave={saveReview}
 +      onCite={({ quote, text, startLine, endLine }) => {
 +        const citation = buildFileReviewComment({
 +          id: nextFileCommentId(),
@@ -116,11 +177,13 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
 +          text:
 +            text +
 +            "\n\nWhen writing CriticMarkup suggestions or replies, sign the mark with your actual provider and model in the author attribute. Keep replies on the same source line as the mark or preceding comment.",
-+          contents,
++          contents: reviewSource,
 +        });
 +        addReviewComment(composerDraftTarget, {
 +          ...citation,
-+          ...(startLine === 0 ? { rangeLabel: "Rendered selection", startIndex: -1, endIndex: -1 } : {}),
++          ...(startLine === 0
++            ? { rangeLabel: "Rendered selection", startIndex: -1, endIndex: -1 }
++            : {}),
 +          diff: quote,
 +          fenceLanguage: "text",
 +        });
@@ -133,7 +196,8 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
 +          threadRef={threadRef}
 +          workspaceMutationId={workspaceMutationId}
 +          onTaskListChange={
-+            onTaskListChange && (({ markerOffset, checked }) => {
++            onTaskListChange &&
++            (({ markerOffset, checked }) => {
 +              const originalOffset = sourceOffset(markerOffset);
 +              if (originalOffset !== undefined) {
 +                onTaskListChange({ markerOffset: originalOffset, checked });
@@ -145,13 +209,13 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
      />
    );
  }
-@@ -2024,7 +2084,9 @@
+@@ -2024,7 +2121,9 @@
                  cwd={cwd}
                  relativePath={relativePath}
                  threadRef={threadRef}
 +                composerDraftTarget={composerDraftTarget}
                  contents={file.data.contents}
-+                truncated={file.data.truncated}
++                canUseRegisteredWorkspace={isHostFile && canWriteFiles && !file.data.truncated}
                  // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
                  workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
                  readOnly={
