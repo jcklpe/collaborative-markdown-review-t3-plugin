@@ -1,7 +1,7 @@
 # Collaborative Markdown Review for T3 Code
 <img src="docs/media/markdown-review-brandmark.png" alt="Collaborative Markdown Review brandmark" width="220">
 
-Read a Markdown draft, discuss individual passages with your agent, and decide suggested edits without leaving T3 Code. When you post a comment, T3 adds the passage and your reply to the chat draft so the agent knows exactly what you mean.
+Read a Markdown draft, discuss individual passages with your agent, and accept or reject suggested edits without leaving T3 Code. When you post a comment, T3 adds the passage and your reply to the chat draft so the agent knows exactly what you mean.
 
 https://github.com/user-attachments/assets/337083b6-bae9-4fe2-a6d7-0f386d8239c3
 
@@ -23,7 +23,7 @@ Set your signature under **Settings → General → Collaborative Markdown Revie
 ## Review history
 The **Resolved** tab in the sidebar shows archived discussions and lets you reopen them. This history belongs to the T3 profile and file path on this device. A sent citation is a separate snapshot in chat.
 
-**Git tracked changes** asks the agent to preserve a local, file-scoped checkpoint when you send a file-backed citation. Accepting or rejecting a suggestion attaches its prior markup and the decision, so the agent can check for a Git checkpoint after the decision. The agent reports the commit or why it skipped it. T3 keeps local resolved history whether or not Git tracking is enabled.
+**Git tracked changes** asks the agent to preserve a local, file-scoped checkpoint when you send a file-backed citation. Accepting or rejecting a suggestion attaches its prior markup and the decision, so the agent can check for a Git checkpoint after the decision. The agent reports the commit SHA or explains why it skipped the checkpoint. T3 keeps local resolved history whether or not Git tracking is enabled.
 
 ## Add the Collaborative Markdown Review plugin to your T3 frontend
 Open your custom frontend repository and copy this prompt into your agent:
