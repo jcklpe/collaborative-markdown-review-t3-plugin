@@ -3,6 +3,8 @@
   --review-remove-paper: #fce4e6;
   --review-add-ink: #185331;
   --review-add-paper: #e3f6ea;
+  --review-highlight-bg: #f9edc7;
+  --review-highlight-fg: #5e470e;
 }
 
 .t3-markdown-review [data-t3-review-mark="deletion"] {
@@ -19,8 +21,8 @@
 }
 
 .t3-markdown-review [data-t3-review-mark="highlight"] {
-  color: #5e470e;
-  background-color: #f9edc7;
+  color: var(--review-highlight-fg);
+  background-color: var(--review-highlight-bg);
 }
 
 .t3-markdown-review [data-t3-review-mark="comment"] {
@@ -115,4 +117,9 @@
   border-radius: 50%;
   background: currentColor;
   content: "";
+}
+
+.t3-markdown-review ::highlight(t3-markdown-review-passage) {
+  background-color: var(--review-highlight-bg);
+  color: var(--review-highlight-fg);
 }

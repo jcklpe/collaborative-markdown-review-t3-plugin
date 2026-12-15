@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { CheckIcon } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { readLocalStorageValue, useLocalStorage } from "~/hooks/useLocalStorage";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -20,13 +20,15 @@ import {
   withLocalDiscussions,
   type LocalDiscussion,
   type ReviewEntry,
+  type SourceAnchor,
 } from "./criticMarkup";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { MarkdownReviewSelection, reviewTarget } from "./MarkdownReviewSelection";
-import { MarkdownReviewIcon, type ReviewIconVariant } from "./MarkdownReviewIcon";
+import { MarkdownReviewIcon } from "./MarkdownReviewIcon";
 import { ReviewMessage, ReviewQuote, ReviewTimestamp } from "./MarkdownReviewMessage";
 import { formatReviewCitation } from "./markdownReviewCitation";
-import { useReviewAuthor, useReviewGitCheckpoints } from "./markdownReviewPreferences";
+import { renderedReviewRanges } from "./markdownReviewRenderedSelection";
+import { useResolvedReviewHistory, useReviewAuthor, useReviewGitCheckpoints } from "./markdownReviewPreferences";
 import "./markdownReview.css";
 
 type Citation = {
@@ -35,10 +37,13 @@ type Citation = {
   startLine: number;
   endLine: number;
   savedToFile: boolean;
+  label: string;
+  decision?: boolean;
 };
 type ReviewAction = "accept" | "reject" | "resolve";
 type ReviewChange = {
   offset: number;
+  citationId?: string;
   file?: { before: string; after: string };
   local?: { id: string; before: LocalDiscussion | undefined; after: LocalDiscussion | undefined };
 };
@@ -48,7 +53,7 @@ const localDiscussionSchema = Schema.Struct({
   quote: Schema.String,
   target: Schema.optionalKey(
     Schema.Struct({
-      kind: Schema.Literals(["mark", "text"]),
+      kind: Schema.Literals(["mark", "text", "rendered"]),
       text: Schema.String,
       before: Schema.String,
       after: Schema.String,
@@ -63,10 +68,10 @@ const localDiscussionSchema = Schema.Struct({
     }),
   ),
   resolved: Schema.Boolean,
+  hidden: Schema.optionalKey(Schema.Boolean),
 });
 const historySchema = Schema.Array(localDiscussionSchema);
 const sameDiscussion = Schema.toEquivalence(Schema.UndefinedOr(localDiscussionSchema));
-const showIconComparison = import.meta.env.VITE_T3_MARKDOWN_REVIEW_ICON_PREVIEW === "1";
 const emptyHistory: readonly LocalDiscussion[] = [];
 
 export function MarkdownReview({
@@ -75,23 +80,27 @@ export function MarkdownReview({
   readOnly,
   onSave,
   onCite,
+  onRemoveCitation,
   render,
 }: {
   source: string;
   documentId: string;
   readOnly: boolean;
   onSave: (expected: string, next: string) => boolean;
-  onCite: (citation: Citation) => void;
+  onCite: (citation: Citation) => string | void;
+  onRemoveCitation?: (id: string) => void;
   render: (preview: ReturnType<typeof previewMarkdown>) => ReactNode;
 }) {
   const [showReviewPane, setShowReviewPane] = useState(false);
-  const [reviewIcon, setReviewIcon] = useState<ReviewIconVariant>("rounded");
+  const [historyTab, setHistoryTab] = useState<"open" | "resolved">("open");
   const paneId = useId();
   const checkpointLabelId = useId();
+  const historyLabelId = useId();
   const [selectedReview, setSelectedReview] = useState<{ offset: number }>();
   const pane = useRef<HTMLDivElement>(null);
   const [author] = useReviewAuthor();
   const [gitCheckpoints, setGitCheckpoints] = useReviewGitCheckpoints();
+  const [keepResolved, setKeepResolved] = useResolvedReviewHistory();
   const [undo, setUndo] = useState<ReviewChange>();
   const [status, setStatus] = useState("");
   const [surface, setSurface] = useState<HTMLDivElement | null>(null);
@@ -108,19 +117,54 @@ export function MarkdownReview({
     [source, review],
   );
   const openEntries = review.entries.filter((entry) => !isResolvedDiscussion(entry));
+  const archivedEntries = review.entries.filter(
+    (entry) => isResolvedDiscussion(entry) && !entry.local?.hidden,
+  );
+  const renderedRanges = useRef(new Map<number, Range>());
+
+  useLayoutEffect(() => {
+    const view = surface?.ownerDocument.defaultView as typeof window | null | undefined;
+    const registry = view?.CSS.highlights;
+    if (!surface || !view?.Highlight || !registry) return;
+    const entries = review.entries.flatMap((entry) =>
+      entry.offset < 0 && entry.local && !isResolvedDiscussion(entry)
+        ? [{ offset: entry.offset, quote: entry.local.quote, ...(entry.local.target ? { target: entry.local.target } : {}) }]
+        : [],
+    );
+    if (!entries.length) return;
+    const name = "t3-markdown-review-passage";
+    const highlight = registry.get(name) ?? new view.Highlight();
+    registry.set(name, highlight);
+    const update = () => {
+      for (const range of renderedRanges.current.values()) highlight.delete(range);
+      renderedRanges.current = renderedReviewRanges(surface, entries);
+      for (const range of renderedRanges.current.values()) highlight.add(range);
+    };
+    update();
+    const observer = new view.MutationObserver(update);
+    observer.observe(surface, { childList: true, subtree: true, characterData: true });
+    return () => {
+      observer.disconnect();
+      for (const range of renderedRanges.current.values()) highlight.delete(range);
+      renderedRanges.current.clear();
+      if (!highlight.size && registry.get(name) === highlight) registry.delete(name);
+    };
+  }, [surface, review.entries]);
+
 
   useEffect(() => {
-    if (!showReviewPane || !selectedReview) return;
+    if (!showReviewPane || !selectedReview || historyTab !== "open") return;
     const rail = pane.current;
     const card = rail?.querySelector<HTMLElement>(`[data-review-card="${selectedReview.offset}"]`);
     if (!rail || !card) return;
     const distance = card.getBoundingClientRect().top - rail.getBoundingClientRect().top;
     rail.scrollTop += distance - 12;
     card.focus({ preventScroll: true });
-  }, [selectedReview, showReviewPane]);
+  }, [historyTab, selectedReview, showReviewPane]);
 
   function focusReview(offset: number) {
     setShowReviewPane(true);
+    setHistoryTab("open");
     setSelectedReview({ offset });
   }
 
@@ -135,13 +179,14 @@ export function MarkdownReview({
     entry: ReviewEntry | undefined,
     quote: string,
     start: number | undefined,
+    renderedAnchor?: SourceAnchor,
   ): LocalDiscussion {
     if (entry?.local) return entry.local;
     const mark = entry?.anchor ?? entry?.comments[0];
     const target = mark
       ? sourceAnchor(source, mark.start, mark.end, "mark")
       : start === undefined
-        ? undefined
+        ? renderedAnchor
         : sourceAnchor(source, start, start + quote.length, "text");
     return {
       id: crypto.randomUUID(),
@@ -170,11 +215,13 @@ export function MarkdownReview({
     quote,
     text,
     source: expected,
+    renderedAnchor,
   }: {
     entry?: ReviewEntry | undefined;
     quote: string;
     text: string;
     source: string;
+    renderedAnchor?: SourceAnchor;
   }): string | undefined {
     if (source !== expected) return "The file changed. Review the passage and try again.";
     if (isResolvedDiscussion(entry)) return "This discussion was resolved.";
@@ -206,12 +253,12 @@ export function MarkdownReview({
               source.slice(start + quote.length);
 
     let focusOffset = start;
+    let updatedHistory = history;
     if (next !== undefined) {
       if (next === source || !onSave(source, next))
         return "The file changed. Review the passage and try again.";
-      setStatus("File save queued and citation added.");
     } else {
-      const thread = localDiscussion(entry, quote, start);
+      const thread = localDiscussion(entry, quote, start, renderedAnchor);
       const reply = {
         id: crypto.randomUUID(),
         text,
@@ -222,13 +269,13 @@ export function MarkdownReview({
         ...current,
         comments: [...current.comments, reply],
       }));
+      updatedHistory = saved;
       const index = saved.findIndex(
         (item) => item.id === thread.id && item.comments.some((comment) => comment.id === reply.id),
       );
       if (index < 0)
         return "T3 couldn’t save the comment to review history. Your draft is still here.";
       focusOffset ??= -index - 1;
-      setStatus("Saved to T3 review history and added to the chat draft.");
     }
 
     const context = entry
@@ -244,7 +291,15 @@ export function MarkdownReview({
     context.push({ id: "posted", ...(authorName ? { author: authorName } : {}), date, text });
     const startLine = start === undefined ? 0 : lineAt(source, start);
     const endLine = end === undefined ? startLine : lineAt(source, end - 1);
+    setStatus("");
+    const nextSource = next ?? source;
+    const nextMarks = next === undefined ? marks : parseMarks(next);
+    const nextEntries = withLocalDiscussions(
+      nextSource, nextMarks, reviewEntries(nextSource, nextMarks), updatedHistory,
+    ).entries.filter((item) => !isResolvedDiscussion(item));
+    const number = nextEntries.findIndex((item) => item.offset === focusOffset) + 1;
     onCite({
+      label: number > 0 ? `Comment ${number}` : "Comment",
       quote,
       text: formatReviewCitation(context),
       startLine,
@@ -293,53 +348,126 @@ export function MarkdownReview({
 
   function reviewAction(entry: ReviewEntry, action: ReviewAction) {
     const fileEntry = fileEntries.find((item) => item.offset === entry.offset);
+    const suggestion = entry.suggestion;
+    const quote = entry.anchor?.text ?? entry.local?.quote ?? entry.comments[0]?.text ?? "";
+    const replies = discussionComments(entry);
     let next: string | undefined;
-    let dismissed = entry.local;
     if (action === "resolve") {
-      if (entry.suggestion) return;
+      if (suggestion) return;
       if (fileEntry && !readOnly) {
         next = resolveCommentThread(source, fileEntry);
         if (next === undefined) return;
-      } else if (fileEntry) {
-        // Keep a local dismissal for threads whose original file can't be written here.
-        dismissed = localDiscussion(entry, entry.anchor?.text ?? "", undefined);
       }
     } else {
-      if (!entry.suggestion) return;
+      if (!suggestion) return;
       if (readOnly) {
-        setStatus("This file needs a writable T3 workspace.");
+        setStatus("Open this file in a writable T3 workspace to apply the suggestion.");
         return;
       }
-      next = resolveSuggestion(source, entry.suggestion, action === "accept");
+      next = resolveSuggestion(source, suggestion, action === "accept");
       if (next === undefined) return;
+    }
+
+    const archive = keepResolved && replies.length > 0;
+    let localChange: ReviewChange["local"];
+    if (fileEntry && next === undefined) {
+      const dismissal = localDiscussion(entry, quote, undefined);
+      localChange = {
+        id: dismissal.id,
+        before: entry.local,
+        after: {
+          ...dismissal,
+          comments: archive ? dismissal.comments : [],
+          resolved: true,
+          ...(archive ? {} : { hidden: true }),
+        },
+      };
+    } else if (archive) {
+      const thread = localDiscussion(entry, quote, undefined);
+      const anchor = next !== undefined && action === "resolve" && quote && next.startsWith(quote, entry.offset)
+        ? sourceAnchor(next, entry.offset, entry.offset + quote.length, "text")
+        : next === undefined || entry.local?.target?.kind === "rendered" ? entry.local?.target : undefined;
+      const archived: LocalDiscussion = {
+        id: thread.id,
+        quote,
+        comments: replies,
+        resolved: true,
+        ...(anchor ? { target: anchor } : {}),
+      };
+      localChange = { id: thread.id, before: entry.local, after: archived };
+    } else if (entry.local) {
+      localChange = { id: entry.local.id, before: entry.local, after: undefined };
     }
 
     const change: ReviewChange = {
       offset: entry.offset,
       ...(next !== undefined ? { file: { before: source, after: next } } : {}),
-      ...(dismissed
-        ? {
-            local: {
-              id: dismissed.id,
-              before: entry.local,
-              after: fileEntry ? { ...dismissed, resolved: true } : undefined,
-            },
-          }
-        : {}),
+      ...(localChange ? { local: localChange } : {}),
     };
     if (!applyChange(change)) {
       setStatus("The document or discussion changed. Review it and try again.");
       return;
     }
+
+    if (suggestion && action !== "resolve") {
+      const old = suggestion.kind === "add" ? "" : suggestion.text;
+      const proposed = suggestion.kind === "delete" ? "" : suggestion.replacement ?? suggestion.text;
+      const result = action === "accept" ? proposed : old;
+      const label = action === "accept" ? "Accepted suggestion" : "Rejected suggestion";
+      const end = entry.comments.at(-1)?.end ?? suggestion.end;
+      const markup = source.slice(suggestion.start, end);
+      const startLine = lineAt(source, suggestion.start);
+      const id = onCite({
+        label,
+        decision: true,
+        savedToFile: true,
+        quote: proposed || old,
+        startLine,
+        endLine: lineAt(source, end - 1),
+        text: formatReviewCitation([
+          {
+            author: "Review decision",
+            text: `${label}. Resulting wording: ${result || "(removed)"}\n\nCriticMarkup before the decision:\n${markup}`,
+          },
+          ...replies,
+        ]),
+      });
+      if (id) change.citationId = id;
+    } else if (action === "resolve" && gitCheckpoints && fileEntry && next !== undefined) {
+      const end = fileEntry.comments.at(-1)?.end;
+      if (end !== undefined) {
+        const startLine = lineAt(source, fileEntry.offset);
+        const id = onCite({
+          label: "Resolved discussion",
+          decision: true,
+          savedToFile: true,
+          quote,
+          startLine,
+          endLine: lineAt(source, end - 1),
+          text: formatReviewCitation([
+            { author: "Review decision", text: `Resolved discussion.\n\nCriticMarkup before the decision:\n${source.slice(fileEntry.offset, end)}` },
+            ...replies,
+          ]),
+        });
+        if (id) change.citationId = id;
+      }
+    }
+
     setUndo(change);
     setSelectedReview(undefined);
-    const result =
-      action === "resolve"
-        ? "Discussion resolved."
-        : action === "accept"
-          ? "Suggestion accepted."
-          : "Suggestion rejected.";
-    setStatus(change.file ? result + " File save queued." : result);
+    setStatus("");
+  }
+
+  function reopen(entry: ReviewEntry) {
+    const thread = entry.local;
+    if (!thread || !replaceDiscussion(thread.id, thread, { ...thread, resolved: false })) {
+      setStatus("This discussion changed. Try reopening it again.");
+      return;
+    }
+    const current = readLocalStorageValue(historyKey, emptyHistory, historySchema);
+    const reopened = withLocalDiscussions(source, marks, fileEntries, current).entries
+      .find((item) => item.local?.id === thread.id);
+    if (reopened) focusReview(reopened.offset);
   }
 
   function undoAction() {
@@ -349,6 +477,7 @@ export function MarkdownReview({
       return;
     }
     setStatus(undo.file ? "Review action undone. File save queued." : "Review action undone.");
+    if (undo.citationId) onRemoveCitation?.(undo.citationId);
     setUndo(undefined);
     focusReview(undo.offset);
   }
@@ -377,7 +506,7 @@ export function MarkdownReview({
           aria-controls={showReviewPane ? paneId : undefined}
           onClick={() => setShowReviewPane(!showReviewPane)}
         >
-          <MarkdownReviewIcon variant={reviewIcon} />
+          <MarkdownReviewIcon />
           Review
         </Button>
       </div>
@@ -386,11 +515,20 @@ export function MarkdownReview({
           className="flex min-h-0 min-w-0 flex-1 flex-col"
           ref={setSurface}
           onClick={(event) => {
-            if (
-              event.currentTarget.ownerDocument.getSelection()?.isCollapsed &&
-              openReview(event.target)
-            ) {
+            if (!event.currentTarget.ownerDocument.getSelection()?.isCollapsed) return;
+            if (openReview(event.target)) {
               event.preventDefault();
+              return;
+            }
+            const { clientX, clientY } = event;
+            for (const [offset, range] of renderedRanges.current) {
+              if (Array.from(range.getClientRects()).some(
+                (rect) => clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom,
+              )) {
+                event.preventDefault();
+                focusReview(offset);
+                break;
+              }
             }
           }}
           onKeyDown={(event) => {
@@ -422,60 +560,70 @@ export function MarkdownReview({
           >
             <div id={paneId} className="flex min-h-0 min-w-0 flex-1 flex-col">
               <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
-                <span id={checkpointLabelId} className="text-xs font-medium">Git review checkpoints</span>
+                <span id={checkpointLabelId} className="text-xs font-medium">Git tracked changes</span>
                 <Switch
                   size="sm"
                   checked={gitCheckpoints}
                   onCheckedChange={setGitCheckpoints}
                   aria-labelledby={checkpointLabelId}
-                  title="Ask for a local Git commit when sending a comment saved in the file"
+                  title="Ask for a local Git checkpoint when sending review citations"
                 />
+              </div>
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
+                <span id={historyLabelId} className="text-xs font-medium">Keep resolved history</span>
+                <Switch size="sm" checked={keepResolved} onCheckedChange={setKeepResolved} aria-labelledby={historyLabelId} />
+              </div>
+              <div role="group" aria-label="Review discussions" className="flex shrink-0 gap-1 border-b border-border/60 px-3 py-1">
+                <Button size="xs" variant={historyTab === "open" ? "secondary" : "ghost"}
+                  aria-pressed={historyTab === "open"} onClick={() => setHistoryTab("open")}>
+                  Open
+                </Button>
+                <Button size="xs" variant={historyTab === "resolved" ? "secondary" : "ghost"}
+                  aria-pressed={historyTab === "resolved"} onClick={() => setHistoryTab("resolved")}>
+                  Resolved
+                </Button>
               </div>
               <div ref={pane} className="min-h-0 flex-1 overflow-auto">
                 <div className="space-y-3 p-3">
-                  {openEntries.length === 0 && (
-                    <p className="text-sm text-muted-foreground">No comments or suggested edits.</p>
+                  {historyTab === "open" ? (
+                    openEntries.length === 0
+                      ? <p className="text-sm text-muted-foreground">No comments or suggested edits.</p>
+                      : openEntries.map((entry, index) => (
+                        <ReviewCard
+                          key={entry.offset < 0 ? entry.local?.id : entry.offset}
+                          entry={entry}
+                          number={index + 1}
+                          source={source}
+                          selected={selectedReview?.offset === entry.offset}
+                          onPost={(quote, text, source) => postComment({ entry, quote, text, source })}
+                          onAction={(action) => reviewAction(entry, action)}
+                        />
+                      ))
+                  ) : (
+                    archivedEntries.length === 0
+                      ? <p className="text-sm text-muted-foreground">No resolved discussions.</p>
+                      : archivedEntries.map((entry) => (
+                        <article key={entry.local?.id} className="space-y-3 rounded-lg border border-border bg-background p-3 text-sm">
+                          <div className="flex items-center justify-end">
+                            <Button size="xs" variant="outline" onClick={() => reopen(entry)}>Reopen discussion</Button>
+                          </div>
+                          {entry.local?.quote && <ReviewQuote>{entry.local.quote}</ReviewQuote>}
+                          <ol className="space-y-2.5">
+                            {discussionComments(entry).map(({ id, author, date, text }) => (
+                              <ReviewMessage key={id} author={author} date={date}>
+                                <p className="wrap-break-word whitespace-pre-wrap">{text}</p>
+                              </ReviewMessage>
+                            ))}
+                          </ol>
+                        </article>
+                      ))
                   )}
-                  {openEntries.map((entry, index) => (
-                    <ReviewCard
-                      key={entry.offset < 0 ? entry.local?.id : entry.offset}
-                      entry={entry}
-                      number={index + 1}
-                      source={source}
-                      selected={selectedReview?.offset === entry.offset}
-                      onPost={(quote, text, source) => postComment({ entry, quote, text, source })}
-                      onAction={(action) => reviewAction(entry, action)}
-                    />
-                  ))}
                 </div>
               </div>
             </div>
           </FileExplorerPane>
         )}
       </div>
-      {showIconComparison && (
-        <div
-          role="group"
-          aria-label="Review icon comparison"
-          className="fixed right-3 top-1/2 z-40 flex -translate-y-1/2 gap-1 rounded-lg border border-border bg-background p-1.5 shadow-md"
-        >
-          {(["rounded", "angular"] as const).map((variant) => (
-            <Button
-              key={variant}
-              type="button"
-              size="sm"
-              className="h-10"
-              variant={reviewIcon === variant ? "secondary" : "ghost"}
-              aria-label={variant === "rounded" ? "Use rounded review icon" : "Use angular review icon"}
-              aria-pressed={reviewIcon === variant}
-              onClick={() => setReviewIcon(variant)}
-            >
-              <MarkdownReviewIcon variant={variant} />
-              {variant === "rounded" ? "Rounded" : "Angular"}
-            </Button>
-          ))}
-        </div>
-      )}
     </section>
   );
 }

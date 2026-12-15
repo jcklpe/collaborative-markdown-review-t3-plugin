@@ -1,38 +1,163 @@
+diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
+index c101f866..b2c3f9e9 100644
+--- a/apps/web/src/components/chat/ChatComposer.tsx
++++ b/apps/web/src/components/chat/ChatComposer.tsx
+@@ -332,6 +332,7 @@ import {
+   usePreparedConnection,
+ } from "../../state/session";
+ import type { ReviewCommentContext } from "../../reviewCommentContext";
++import { COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS } from "@t3tools/contracts";
+ import { useComposerRestingTransition } from "./useComposerRestingTransition";
+ import {
+   ComposerCommandMenuLayer,
+@@ -988,6 +989,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+         }
+       : {}),
+     openMention: (path: string) => useRightPanelStore.getState().openFile(routeThreadRef, path),
++    editMarkdownReviewCitation: (id: string, expected: string, text: string) => {
++      if (text.length > COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS) return false;
++      const live = resolveLiveComposerDraftTarget(composerDraftTarget);
++      if (live === null) return false;
++      const store = useComposerDraftStore.getState();
++      const current = store.getComposerDraft(live)?.reviewComments.find((entry) => entry.id === id);
++      if (!current || current.text !== expected) return false;
++      store.addReviewComment(live, { ...current, text }, { appendReference: false });
++      return true;
++    },
+     expandVideo: (fileId: string) => {
+       const file = composerFiles.find((candidate) => candidate.id === fileId);
+       if (file && isVideoAttachment(file)) {
+diff --git a/apps/web/src/components/chat/UserMessageReviewCommentCard.tsx b/apps/web/src/components/chat/UserMessageReviewCommentCard.tsx
+index 0bdd83cc..023ca3ba 100644
+--- a/apps/web/src/components/chat/UserMessageReviewCommentCard.tsx
++++ b/apps/web/src/components/chat/UserMessageReviewCommentCard.tsx
+@@ -21,6 +21,9 @@ import {
+   type ReviewCommentContext,
+ } from "../../reviewCommentContext";
+ import { TimelineRowCtx } from "./timelineRowContext";
++import { MarkdownReviewCitationDetails } from "../files/MarkdownReviewCitationDetails";
++import { isMarkdownReviewCitation, markdownReviewFilePath } from "../files/markdownReviewCitation";
++import { useRightPanelStore } from "~/rightPanelStore";
+
+ const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
+
+@@ -33,6 +36,12 @@ export default function UserMessageReviewCommentCard({
+   const renderedAppearance = useRenderedAppearance();
+   const diffThemeName = useDiffThemeName(renderedAppearance);
+   const ctx = use(TimelineRowCtx);
++  if (isMarkdownReviewCitation(comment.sectionId, comment.text)) {
++    const path = markdownReviewFilePath(comment.sectionId, comment.filePath);
++    const thread = ctx.threadRef;
++    return <MarkdownReviewCitationDetails filePath={path} quote={comment.diff} text={comment.text}
++      {...(thread ? { onOpenFile: () => useRightPanelStore.getState().openFile(thread, path) } : {})} />;
++  }
+   const patch = buildReviewCommentRenderablePatch(comment);
+   const renderablePatch = getRenderablePatch(patch, `review-comment:${comment.id}`, undefined, m);
+
+diff --git a/apps/web/src/components/composerContextActions.ts b/apps/web/src/components/composerContextActions.ts
+index 7725fac2..9d406061 100644
+--- a/apps/web/src/components/composerContextActions.ts
++++ b/apps/web/src/components/composerContextActions.ts
+@@ -10,6 +10,7 @@ export interface ComposerContextActions {
+   openFile: (fileId: string) => void;
+   retryFileUpload?: (fileId: string) => void;
+   openMention: (path: string) => void;
++  editMarkdownReviewCitation?: (id: string, expected: string, text: string) => boolean;
+   openPullRequest: (event: MouseEvent<HTMLElement>, url: string) => void;
+ }
+
 diff --git a/apps/web/src/components/composerContextPresentation.tsx b/apps/web/src/components/composerContextPresentation.tsx
-index 4839ef87..e2fa2f70 100644
+index 4839ef87..9308c132 100644
 --- a/apps/web/src/components/composerContextPresentation.tsx
 +++ b/apps/web/src/components/composerContextPresentation.tsx
-@@ -2,6 +2,8 @@ import ChatMarkdown from "./ChatMarkdown";
+@@ -2,6 +2,15 @@ import ChatMarkdown from "./ChatMarkdown";
  import type { MarkdownExtensions } from "~/markdown/wordsHast";
  import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
  import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 +import { MarkdownReviewCitationDetails } from "./files/MarkdownReviewCitationDetails";
-+import { isMarkdownReviewCitation } from "./files/markdownReviewCitation";
++import {
++  isMarkdownReviewCitation,
++  markdownReviewFilePath,
++  reviewDecisionSectionPrefix,
++} from "./files/markdownReviewCitation";
++import { ContextChip as ContextChipBase, ContextChipLabel } from "./ContextChip";
++import { Button } from "./ui/button";
++import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "./ui/popover";
  import type {
    ChatAttachment,
    ComposerContextId,
-@@ -428,6 +430,21 @@ const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWh
-
- function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentContext }) {
+@@ -13,8 +22,8 @@ import type {
+ import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+ import { useFormattingLocale } from "~/i18n/I18nProvider";
+ import { videoMimeType } from "@t3tools/shared/video";
+-import { MessageCircleIcon, MousePointerClickIcon } from "lucide-react";
+-import { createContext, type ReactElement, type ReactNode, use } from "react";
++import { MessageCircleIcon, MousePointerClickIcon, PencilIcon } from "lucide-react";
++import { createContext, type ReactElement, type ReactNode, use, useState } from "react";
+ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
+ import type { MessageResolver } from "../i18n/messages";
+ import { ComposerContextActionsContext } from "./composerContextActions";
+@@ -344,6 +353,9 @@ function ReviewCommentContextChip(props: {
+   kind: ContextChipKind;
+ }) {
    const messages = useMessages();
-+  if (isMarkdownReviewCitation(comment.sectionId, comment.text)) {
-+    return (
-+      <MarkdownReviewCitationDetails
-+        filePath={comment.filePath}
-+        location={
-+          <>
-+            {reviewCommentSectionText(comment.sectionTitle, messages)} ·{" "}
-+            {reviewCommentRangeText(comment.rangeLabel, messages)}
-+          </>
-+        }
-+        quote={comment.diff}
-+        text={comment.text}
-+      />
-+    );
++  if (!props.isPullRequest && isMarkdownReviewCitation(props.record.sectionId, props.record.text)) {
++    return <MarkdownReviewDraftChip comment={props.record} label={reviewCommentContextLabel(props.record, messages)} />;
 +  }
    return (
-     <div className="space-y-2 overflow-hidden rounded-lg border border-border/70 bg-background/70 p-3">
-       <div className="space-y-1">
+     <ContextChip
+       icon={props.isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
+@@ -360,6 +372,50 @@ function ReviewCommentContextChip(props: {
+   );
+ }
+
++function MarkdownReviewDraftChip({ comment, label }: { comment: ReviewCommentContext; label: string }) {
++  const actions = use(ComposerContextActionsContext);
++  const [view, setView] = useState<"read" | "edit" | null>(null);
++  const edit = comment.sectionId.startsWith(reviewDecisionSectionPrefix)
++    ? undefined : actions.editMarkdownReviewCitation;
++  return (
++    <Popover open={view !== null} onOpenChange={(open) => setView(open ? "read" : null)}>
++      <span className="inline-flex max-w-full items-center">
++        <PopoverTrigger
++          render={<ContextChipBase kind="review-comment" render={<button type="button" />}
++            aria-label={`${label}. Show details`} />}>
++          <MessageCircleIcon />
++          <ContextChipLabel>{label}</ContextChipLabel>
++        </PopoverTrigger>
++        {edit && (
++          <Button type="button" size="icon-tiny" variant="ghost" aria-label="Edit draft review comment"
++            onPointerDown={(event) => event.preventDefault()}
++            onClick={() => setView("edit")}>
++            <PencilIcon />
++          </Button>
++        )}
++      </span>
++      <PopoverPopup side="top" width="lg" padding="compact">
++        <PopoverTitle className="sr-only">{label}</PopoverTitle>
++        <MarkdownReviewCitationDetails
++          key={view}
++          filePath={markdownReviewFilePath(comment.sectionId, comment.filePath)}
++          quote={comment.diff}
++          text={comment.text}
++          onOpenFile={() => actions.openMention(markdownReviewFilePath(comment.sectionId, comment.filePath))}
++          {...(view === "edit" && edit ? {
++            onSave: (text) => {
++              if (!edit(comment.id, comment.text, text)) return false;
++              setView(null);
++              return true;
++            },
++            onCancel: () => setView(null),
++          } : {})}
++        />
++      </PopoverPopup>
++    </Popover>
++  );
++}
++
+ function previewAnnotationTooltip(
+   annotation: PreviewAnnotationPayload,
+   resolve: MessageResolver,
 diff --git a/apps/web/src/components/files/FileExplorerPane.tsx b/apps/web/src/components/files/FileExplorerPane.tsx
 index 813cd375..0a3c1501 100644
 --- a/apps/web/src/components/files/FileExplorerPane.tsx
@@ -63,7 +188,7 @@ index 813cd375..0a3c1501 100644
          "relative flex min-h-0 min-w-0 shrink-0 bg-background",
          resizable ? "border-l border-border/60" : "flex-1",
 diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/components/files/FilePreviewPanel.tsx
-index 01001d15..b0af8559 100644
+index 01001d15..3055a755 100644
 --- a/apps/web/src/components/files/FilePreviewPanel.tsx
 +++ b/apps/web/src/components/files/FilePreviewPanel.tsx
 @@ -82,7 +82,8 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
@@ -76,7 +201,7 @@ index 01001d15..b0af8559 100644
  import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
  import { ScrollArea } from "~/components/ui/scroll-area";
  import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-@@ -110,6 +111,12 @@ import { FileExplorerPane } from "./FileExplorerPane";
+@@ -110,6 +111,13 @@ import { FileExplorerPane } from "./FileExplorerPane";
  import { FileBreadcrumbs } from "./FileBreadcrumbs";
  import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
  import { ChunkedMarkdown } from "./ChunkedMarkdown";
@@ -84,12 +209,13 @@ index 01001d15..b0af8559 100644
 +import {
 +  markdownReviewSectionPrefix,
 +  renderedReviewSelection,
++  reviewDecisionSectionPrefix,
 +  savedReviewSectionPrefix,
 +} from "./markdownReviewCitation";
  import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
  import { splitMarkdown } from "@t3tools/shared/markdownChunks";
  import {
-@@ -1250,14 +1257,15 @@ function RenderedMarkdownSurface({
+@@ -1250,14 +1258,15 @@ function RenderedMarkdownSurface({
    cwd,
    relativePath,
    contents,
@@ -106,7 +232,7 @@ index 01001d15..b0af8559 100644
    | "revealLine"
    | "revealRequestId"
    | "wordWrap"
-@@ -1266,30 +1274,121 @@ function RenderedMarkdownSurface({
+@@ -1266,30 +1275,126 @@ function RenderedMarkdownSurface({
  > & {
    threadRef: ScopedThreadRef;
    readOnly: boolean;
@@ -164,6 +290,7 @@ index 01001d15..b0af8559 100644
 +  );
 +  useFileSaveSession(saveTarget, onReviewPending);
 +  const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
++  const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
    const math = useClientSettings((settings) => settings.mathRenderingEnabled);
 -  const onTaskListChange = readOnly
 -    ? undefined
@@ -209,7 +336,8 @@ index 01001d15..b0af8559 100644
 +      documentId={JSON.stringify([environmentId, absolutePath])}
 +      readOnly={!writable}
 +      onSave={saveReview}
-+      onCite={({ quote, text, startLine, endLine, savedToFile }) => {
++      onRemoveCitation={(id) => removeReviewComment(composerDraftTarget, id)}
++      onCite={({ quote, text, startLine, endLine, savedToFile, label, decision }) => {
 +        const citation = buildFileReviewComment({
 +          id: nextFileCommentId(),
 +          filePath: relativePath,
@@ -220,11 +348,14 @@ index 01001d15..b0af8559 100644
 +        });
 +        addReviewComment(composerDraftTarget, {
 +          ...citation,
-+          sectionId: (savedToFile ? savedReviewSectionPrefix : markdownReviewSectionPrefix) + absolutePath,
++          sectionId: (decision ? reviewDecisionSectionPrefix :
++            savedToFile ? savedReviewSectionPrefix : markdownReviewSectionPrefix) + absolutePath,
++          sectionTitle: label,
 +          ...(startLine === 0 ? { rangeLabel: renderedReviewSelection } : {}),
 +          diff: quote,
 +          fenceLanguage: "text",
 +        });
++        return citation.id;
 +      }}
 +      render={({ markdown, sourceOffset }) => (
 +        <ChunkedMarkdown
@@ -247,7 +378,7 @@ index 01001d15..b0af8559 100644
      />
    );
  }
-@@ -2024,7 +2123,9 @@ function FilePreviewPanelContent({
+@@ -2024,7 +2129,9 @@ function FilePreviewPanelContent({
                  cwd={cwd}
                  relativePath={relativePath}
                  threadRef={threadRef}
@@ -303,12 +434,16 @@ index f6fa7382..268bb060 100644
          <NotificationSettings />
          <SettingsRow
 diff --git a/apps/web/src/lib/composerContextRecords.ts b/apps/web/src/lib/composerContextRecords.ts
-index fe2cbba7..c60571ad 100644
+index fe2cbba7..7fdf9648 100644
 --- a/apps/web/src/lib/composerContextRecords.ts
 +++ b/apps/web/src/lib/composerContextRecords.ts
-@@ -1,3 +1,10 @@
+@@ -1,3 +1,14 @@
 +import {
++  isMarkdownReviewCitation,
++  markdownReviewLabel,
 +  markdownReviewRange,
++  reviewDecisionCheckpointRequest,
++  reviewDecisionSectionPrefix,
 +  reviewCheckpointRequest,
 +  savedReviewSectionPrefix,
 +  withoutReviewCheckpoint,
@@ -317,7 +452,17 @@ index fe2cbba7..c60571ad 100644
  import {
    capitalizeTerm,
    sourceControlClients,
-@@ -461,8 +468,7 @@ export function reviewCommentContextRecord(
+@@ -117,6 +128,9 @@ export function reviewCommentContextLabel(
+   if (isPullRequestSummaryContext(comment) && pullRequestNumber !== null) {
+     return `#${pullRequestNumber}`;
+   }
++  if (isMarkdownReviewCitation(comment.sectionId, comment.text)) {
++    return `${basename(comment.filePath)} ${markdownReviewLabel(comment.sectionTitle, comment.rangeLabel)}`;
++  }
+   const diffRange = /^([+-]?)(\d+)(?: to \1(\d+))?$/u.exec(comment.rangeLabel);
+   const rangeLabel = diffRange
+     ? diffRangeLabel(diffRange[2]!, diffRange[3], diffRange[1] === "-", resolve)
+@@ -461,8 +475,7 @@ export function reviewCommentContextRecord(
      sectionId: comment.sectionId,
      sectionTitle: comment.sectionTitle,
      filePath: comment.filePath,
@@ -327,27 +472,33 @@ index fe2cbba7..c60571ad 100644
      rangeLabel: comment.rangeLabel,
      text: clampContextText(comment.text, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
      diff: clampContextText(comment.diff, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
-@@ -635,9 +641,28 @@ export function buildMessageContext(input: {
+@@ -635,9 +648,34 @@ export function buildMessageContext(input: {
        attachment.type === "image" ? [attachment.id] : [],
      ),
    );
 +  const requestCheckpoints = readReviewGitCheckpoints();
 +  const checkpointFiles = new Set<string>();
++  const decisionFiles = new Set(input.reviewComments.flatMap(({ sectionId }) =>
++    sectionId.startsWith(reviewDecisionSectionPrefix) ? [sectionId.slice(reviewDecisionSectionPrefix.length)] : [],
++  ));
 +  const reviewRecords = input.reviewComments.map((comment) => {
 +    const record = reviewCommentContextRecord(comment);
-+    if (!record.sectionId.startsWith(savedReviewSectionPrefix)) return record;
++    const decision = record.sectionId.startsWith(reviewDecisionSectionPrefix);
++    if (!decision && !record.sectionId.startsWith(savedReviewSectionPrefix)) return record;
++    const path = record.sectionId.slice((decision ? reviewDecisionSectionPrefix : savedReviewSectionPrefix).length);
 +    // A queued message edited back into a draft may already contain an earlier request.
 +    const commentText = withoutReviewCheckpoint(record.text);
-+    if (!requestCheckpoints || checkpointFiles.has(record.sectionId)) {
++    if (!requestCheckpoints || checkpointFiles.has(path) || (!decision && decisionFiles.has(path))) {
 +      return { ...record, text: commentText };
 +    }
-+    checkpointFiles.add(record.sectionId);
++    checkpointFiles.add(path);
++    const request = decision ? reviewDecisionCheckpointRequest : reviewCheckpointRequest;
 +    return {
 +      ...record,
 +      text: clampContextText(
 +        commentText,
-+        COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS - reviewCheckpointRequest.length - 2,
-+      ) + "\n\n" + reviewCheckpointRequest,
++        COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS - request.length - 2,
++      ) + "\n\n" + request,
 +    };
 +  });
    const records: ComposerContextRecord[] = [

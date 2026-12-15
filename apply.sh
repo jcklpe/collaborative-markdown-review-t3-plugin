@@ -14,6 +14,7 @@ files=(
   markdownReview.css
   markdownReviewCitation.ts
   markdownReviewPreferences.ts
+  markdownReviewRenderedSelection.ts
 )
 for file in "${files[@]}"; do
   if [ -e "$destination/$file" ]; then

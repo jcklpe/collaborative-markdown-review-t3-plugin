@@ -1,3 +1,5 @@
+import type { SourceAnchor } from "./criticMarkup";
+import { renderedReviewAnchor } from "./markdownReviewRenderedSelection";
 import { MessageSquareIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -12,7 +14,7 @@ import { usePortalContainer } from "../ui/portal-container";
 
 const highlightName = "t3-markdown-comment";
 
-type ReviewSelection = { quote: string; range: Range; target?: number };
+type ReviewSelection = { quote: string; range: Range; target?: number; renderedAnchor: SourceAnchor };
 
 export function reviewTarget(node: Node | null) {
   const element = node?.nodeType === Node.ELEMENT_NODE ? (node as Element) : node?.parentElement;
@@ -33,6 +35,7 @@ function captureSelection(surface: HTMLElement): ReviewSelection | undefined {
   return {
     quote,
     range: range.cloneRange(),
+    renderedAnchor: renderedReviewAnchor(surface, range, quote),
     ...(first !== undefined && first === last ? { target: first } : {}),
   };
 }
@@ -47,6 +50,7 @@ export function MarkdownReviewSelection({
   onPost: (input: {
     quote: string;
     target?: number;
+    renderedAnchor: SourceAnchor;
     source: string;
     text: string;
   }) => string | undefined;

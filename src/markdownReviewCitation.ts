@@ -3,6 +3,7 @@ import type { ReviewComment } from "./criticMarkup.ts";
 export const renderedReviewSelection = "Rendered selection";
 export const markdownReviewSectionPrefix = "markdown-review:";
 export const savedReviewSectionPrefix = "markdown-review-file:";
+export const reviewDecisionSectionPrefix = "markdown-review-decision:";
 
 export const reviewAuthorGuidance =
   "When writing CriticMarkup suggestions or replies, sign the mark with your actual provider and model in the author attribute. Keep replies on the same source line as the mark or preceding comment.";
@@ -10,16 +11,20 @@ export const reviewAuthorGuidance =
 export const reviewCheckpointRequest =
   "Git review checkpoint: Before editing, check repository rules and verify the cited markup is on disk. If the tracked file contains only this review’s changes, run `git --literal-pathspecs commit --only -m \"Checkpoint Markdown review\" -- <file>` from the repository root, with the one quoted repository-relative path. Keep it local. Report the SHA or why you skipped it.";
 
+export const reviewDecisionCheckpointRequest =
+  "Git review checkpoint: The reviewer already applied this decision. The citation includes the CriticMarkup from before the decision. Check repository rules and whether that revision is already in Git. If you can safely preserve the annotated revision in a local, file-scoped commit, do so without changing the current working file or including unrelated edits. If you cannot do this safely, report why.";
+
 const legacyReviewCheckpointRequest =
   "Review checkpoint request: Before acting on these comments, follow the repository’s commit rules and use the commit-work skill if available. Verify the cited markup and comment are still on disk. If the file is tracked and the changes in it belong to this review, checkpoint just the annotated file in a local, path-scoped Git commit. Preserve unrelated staged work. Make at most one checkpoint per file in this message. Report the SHA, or why no checkpoint was made.";
 
 const separator = "\n\n";
-const guidanceList = [reviewAuthorGuidance, reviewCheckpointRequest, legacyReviewCheckpointRequest];
+const guidanceList = [reviewAuthorGuidance, reviewCheckpointRequest, reviewDecisionCheckpointRequest, legacyReviewCheckpointRequest];
 
 export function isMarkdownReviewCitation(sectionId: string, text: string): boolean {
   return (
     sectionId.startsWith(markdownReviewSectionPrefix) ||
     sectionId.startsWith(savedReviewSectionPrefix) ||
+    sectionId.startsWith(reviewDecisionSectionPrefix) ||
     text.endsWith(separator + reviewAuthorGuidance) ||
     guidanceList.slice(1).some((guidance) =>
       text.endsWith(separator + reviewAuthorGuidance + separator + guidance),
@@ -27,14 +32,17 @@ export function isMarkdownReviewCitation(sectionId: string, text: string): boole
   );
 }
 
-export function formatReviewCitation(comments: readonly ReviewComment[]): string {
+export function formatReviewCitation(
+  comments: readonly ReviewComment[],
+  guidance: readonly string[] = [reviewAuthorGuidance],
+): string {
   const messages = comments.map(({ author, date, text }) => {
     const name = author?.replace(/[\r\n]+/g, " ").trim() || "You";
     const timestamp = date && timestampPattern.test(date) ? ` · ${date}` : "";
     const body = text.split(/\r\n|\r|\n/).map((line) => `  ${line}`).join("\n");
     return `${name}${timestamp}:\n${body}`;
   });
-  return [...messages, reviewAuthorGuidance].join(separator);
+  return [...messages, ...guidance].join(separator);
 }
 
 const timestampPattern = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)?$/;
@@ -84,6 +92,19 @@ export function splitReviewCitation(text: string): {
       : [{ text: body }],
     guidance,
   };
+}
+
+export function markdownReviewFilePath(sectionId: string, filePath: string): string {
+  for (const prefix of [savedReviewSectionPrefix, reviewDecisionSectionPrefix, markdownReviewSectionPrefix]) {
+    if (sectionId.startsWith(prefix)) return sectionId.slice(prefix.length) || filePath;
+  }
+  return filePath;
+}
+
+export function markdownReviewLabel(sectionTitle: string, rangeLabel: string): string {
+  if (/^(Comment(?: \d+)?|Accepted suggestion|Rejected suggestion|Resolved discussion)$/.test(sectionTitle))
+    return sectionTitle;
+  return rangeLabel === renderedReviewSelection ? "Comment" : rangeLabel;
 }
 
 export function withoutReviewCheckpoint(text: string): string {

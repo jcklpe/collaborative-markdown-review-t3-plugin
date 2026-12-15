@@ -14,3 +14,7 @@ export function useReviewGitCheckpoints() {
 export function readReviewGitCheckpoints() {
   return readLocalStorageValue(checkpointKey, false, Schema.Boolean);
 }
+
+export function useResolvedReviewHistory() {
+  return useLocalStorage("markdownEditingT3Plugin.keepResolvedHistory", true, Schema.Boolean);
+}

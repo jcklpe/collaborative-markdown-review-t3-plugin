@@ -6,22 +6,30 @@ Read a Markdown draft, discuss individual passages with your agent, and decide s
 https://github.com/user-attachments/assets/337083b6-bae9-4fe2-a6d7-0f386d8239c3
 
 ## Review a document
-1. Open a Markdown file in T3’s rendered preview. Click a suggested edit or highlighted passage to see its thread in the **Review** sidebar.
-2. Select a new passage and choose **Comment**. **Post comment** adds it to the discussion and creates a citation in your chat draft.
-3. Choose **Accept** or **Reject** to apply a suggestion to the original file. **Resolve discussion** clears a standalone thread. **Undo** reverses the most recent review action while the preview is open.
+1. Open a Markdown file in T3’s rendered preview. Click a suggested edit or a highlighted passage to open its thread in the **Review** sidebar.
 
-Set your signature under **Settings → General → Collaborative Markdown Review**. Single-line comments with a writable source anchor are stored in the Markdown so both people and agents can read them. Read-only previews and selections that cannot be written safely use local T3 history.
+   ![A selected suggestion and its review card](docs/media/review-step-open.png)
 
-## Review history and Git checkpoints
-T3 stores comments with a writable source anchor as CriticMarkup in the Markdown file. For read-only files or quotes without a safe source anchor, T3 keeps the discussion on this device for that file path. Sending a citation also puts a snapshot of the quote and replies in chat. Local review history stays on the device.
+2. Select a passage, choose **Comment**, and post your reply. T3 adds a citation to the chat draft. Use the pencil on the draft citation to edit what you’ll send in chat.
 
-Turn on **Git review checkpoints** at the top of the **Review** sidebar. This device preference applies when you send a citation for a comment saved in a file. T3 asks the agent to verify the annotation and make a local commit of that tracked file before editing. It sends one request per file in a message. The agent reports the commit SHA or why it skipped the checkpoint. Send the citation before accepting, rejecting, or otherwise removing markup you want in the checkpoint.
+   ![The comment box anchored to the selected passage](docs/media/review-step-comment.png)
+
+3. Choose **Accept** or **Reject** to apply a suggested edit and attach the decision to the chat draft. Use **Resolve discussion** for a standalone thread or **Undo** to reverse the most recent review action.
+
+   ![The Reject button on a suggestion card](docs/media/review-step-decide.png)
+
+Set your signature under **Settings → General → Collaborative Markdown Review**. T3 writes comments as [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-toolkit#the-basic-syntax) when the reply fits on one source line and the passage can be marked without changing the Markdown around it. Multiline replies, ambiguous quotes, and read-only files use local T3 storage.
+
+## Review history
+**Keep resolved history** is on by default. The **Resolved** tab in the sidebar shows archived discussions and lets you reopen them. This history belongs to the T3 profile and file path on this device. A sent citation is a separate snapshot in chat.
+
+**Git tracked changes** asks the agent to preserve a local, file-scoped checkpoint when you send a file-backed citation. Accepting or rejecting a suggestion attaches its prior markup and the decision, so the agent can check for a Git checkpoint after the decision. The agent reports the commit or why it skipped it. The local and Git options can be used independently.
 
 ## Add the Collaborative Markdown Review plugin to your T3 frontend
 Open your custom frontend repository and copy this prompt into your agent:
 
 ```text
-Add Collaborative Markdown Review to this T3 custom frontend. Vendor https://github.com/jcklpe/markdown-editing-t3-plugin.git as a Git submodule under vendor/markdown-editing-t3-plugin. Initialize the submodule for fresh checkouts and pin its commit in this repository.
+Add Collaborative Markdown Review to this T3 custom frontend. Vendor https://github.com/jcklpe/collaborative-markdown-review.git as a Git submodule under vendor/markdown-editing-t3-plugin. Initialize the submodule for fresh checkouts and pin its commit in this repository.
 
 Wire the submodule's apply.sh into the existing build. Run it against fresh T3 source after the frontend's own patches and before compiling the web frontend. Use the exact version from About T3 Code, including any nightly suffix.
 
@@ -33,7 +41,7 @@ For a quick trial with stock T3, run the submodule’s `build.sh` with your inst
 Try the [sample Markdown](examples/markdown-review.md). Open it from a registered local T3 workspace to try accepting and rejecting edits in place.
 
 ## Working with agents
-The preview reads attributed [CriticMarkup in the Obsidian Track Changes dialect](https://github.com/philphilphil/obsidian-track-changes). Agents can propose edits or reply by editing the same Markdown file. Use the actual provider and model in the author field and put replies directly after the preceding mark on the same source line. For example, `{author="Codex · GPT-6.2">>Use a specific return day.<<}` adds a signed reply.
+The preview reads [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-toolkit#the-basic-syntax) with the author attributes from [Obsidian Track Changes](https://github.com/philphilphil/obsidian-track-changes). Agents can propose edits or reply by editing the same Markdown file. Use the actual provider and model in the author field and put replies directly after the preceding mark on the same source line. For example, `{author="Codex · GPT-6.2">>Use a specific return day.<<}` adds a signed reply.
 
 See [project work](TODO.md). Run the parser tests with Node.js 22.18 or later.
 

@@ -85,7 +85,7 @@ export type ReviewEntry = CommentThread & {
 };
 
 export type SourceAnchor = {
-  kind: "mark" | "text";
+  kind: "mark" | "text" | "rendered";
   text: string;
   before: string;
   after: string;
@@ -99,6 +99,7 @@ export type LocalDiscussion = {
   target?: SourceAnchor;
   comments: ReadonlyArray<ReviewComment & { id: string }>;
   resolved: boolean;
+  hidden?: boolean;
 };
 
 export function isResolvedDiscussion(entry: ReviewEntry | undefined): boolean {
@@ -172,7 +173,7 @@ export function withLocalDiscussions(
   const previewMarks = [...marks];
   for (const [index, thread] of local.entries()) {
     const target = thread.target;
-    const offset = target ? locateAnchor(source, target) : undefined;
+    const offset = target && target.kind !== "rendered" ? locateAnchor(source, target) : undefined;
     if (offset !== undefined && target) {
       const current = discussions.get(offset);
       if (
