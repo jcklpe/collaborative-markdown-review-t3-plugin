@@ -3,7 +3,14 @@ Read a Markdown draft, discuss individual passages with your agent, and decide s
 
 ![A suggested edit and its discussion beside the rendered Markdown](docs/media/review-a-suggestion.png)
 
-[Watch the short walkthrough](docs/media/markdown-review-demo.mp4)
+<details>
+<summary>Watch the 19-second walkthrough</summary>
+
+![The reviewer accepts one edit, rejects another, and posts a comment that becomes a citation in the chat draft.](docs/media/markdown-review-demo.webp)
+
+[Download the full-quality MP4](docs/media/markdown-review-demo.mp4)
+
+</details>
 
 ## Review a document
 1. Open a Markdown file in T3’s rendered preview. Click a suggested edit or highlighted passage to see its thread in the **Review** sidebar.
