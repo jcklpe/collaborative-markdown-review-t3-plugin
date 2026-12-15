@@ -4,7 +4,7 @@ plugin_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source_dir="${1:?Usage: bash apply.sh /path/to/t3-source}"
 destination="$source_dir/apps/web/src/components/files"
 
-for file in MarkdownReview.tsx criticMarkup.ts; do
+for file in MarkdownReview.tsx criticMarkup.ts markdownReview.css; do
   if [ -e "$destination/$file" ]; then
     printf 'Refusing to overwrite %s\n' "$destination/$file" >&2
     exit 1
@@ -12,4 +12,4 @@ for file in MarkdownReview.tsx criticMarkup.ts; do
 done
 git -C "$source_dir" apply --check "$plugin_dir/patches/t3-file-preview.patch"
 git -C "$source_dir" apply "$plugin_dir/patches/t3-file-preview.patch"
-cp "$plugin_dir/src/MarkdownReview.tsx" "$plugin_dir/src/criticMarkup.ts" "$destination/"
+cp "$plugin_dir/src/MarkdownReview.tsx" "$plugin_dir/src/criticMarkup.ts" "$plugin_dir/src/markdownReview.css" "$destination/"

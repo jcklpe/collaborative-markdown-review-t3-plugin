@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { commentMarkup, commentThreads, parseMarks, previewMarkdown, resolveSuggestion, uniquePassage } from "./criticMarkup.ts";
+import { appendReviewComment, commentMarkup, commentThreads, parseMarks, previewMarkdown, resolveSuggestion, reviewEntries, uniquePassage } from "./criticMarkup.ts";
 
 test("renders all marks and groups attributed replies on one source line", () => {
   const source = 'A {==span==}{author="Aslan">>First<<} {author="Agent">>Reply<<}\n{>>Other<<}\n{++new++} {--old--} {~~before~>after~~} {=+draft+=}';
@@ -10,12 +10,12 @@ test("renders all marks and groups attributed replies on one source line", () =>
   assert.deepEqual(threads.map((thread) => thread.comments.length), [2, 1]);
   assert.equal(threads[0]?.anchor?.text, "span");
   assert.equal(threads[0]?.comments[1]?.author, "Agent");
-  const { markdown } = previewMarkdown(source, marks, threads);
-  assert.match(markdown, /data-t3-review-mark="highlight">span<\/span>/);
-  assert.match(markdown, /data-t3-review-mark="comment">Comment 1<\/span>/);
-  assert.match(markdown, /data-t3-review-mark="addition">new<\/span>/);
-  assert.match(markdown, /data-t3-review-mark="deletion">old<\/span>/);
-  assert.match(markdown, /data-t3-review-mark="deletion">before<\/span> <span data-t3-review-mark="addition">after<\/span>/);
+  const { markdown } = previewMarkdown(source, marks, reviewEntries(source, marks));
+  assert.match(markdown, /data-t3-review-mark="highlight"[^>]*>span<\/span>/);
+  assert.match(markdown, /data-t3-review-mark="comment"[^>]*>Comment 1<\/span>/);
+  assert.match(markdown, /data-t3-review-mark="addition"[^>]*>new<\/span>/);
+  assert.match(markdown, /data-t3-review-mark="deletion"[^>]*>old<\/span>/);
+  assert.match(markdown, /data-t3-review-mark="deletion"[^>]*>before<\/span> <span data-t3-review-mark="addition"[^>]*>after<\/span>/);
   assert.match(markdown, /data-t3-review-mark="authored">draft<\/span>/);
   assert.doesNotMatch(markdown, /First|Reply|author=/);
 });
@@ -57,11 +57,27 @@ test("the in-app sample exercises every kind of review mark", () => {
 test("inline edits preserve adjacent words and task offsets without injecting payload HTML", () => {
   const source = 'Bring a card{++ and photo ID++}. We {--always --}have gloves. {++<img src=x>++}\n- [ ] Check stock';
   const marks = parseMarks(source);
-  const { markdown, sourceOffset } = previewMarkdown(source, marks, commentThreads(source, marks));
-  assert.match(markdown, /card<span data-t3-review-mark="addition"> and photo ID<\/span>\./);
-  assert.match(markdown, /deletion">always <\/span>have gloves/);
+  const { markdown, sourceOffset } = previewMarkdown(source, marks, reviewEntries(source, marks));
+  assert.match(markdown, /card<span data-t3-review-mark="addition"[^>]*> and photo ID<\/span>\./);
+  assert.match(markdown, /deletion"[^>]*>always <\/span>have gloves/);
   assert.match(markdown, /&#60;img src=x&#62;/);
   assert.doesNotMatch(markdown, /<img/);
   assert.equal(sourceOffset(markdown.indexOf("[ ]")), source.indexOf("[ ]"));
   assert.equal(sourceOffset(markdown.indexOf("photo ID")), undefined);
+});
+
+test("suggestions and threads share document order and each suggestion accepts replies", () => {
+  const source = "{==opening==}{>>Question<<}\n{++new++} text {~~old~>better~~}{>>Rationale<<}";
+  const marks = parseMarks(source);
+  const entries = reviewEntries(source, marks);
+  assert.deepEqual(entries.map((entry) => [entry.suggestion?.kind, entry.comments.length]),
+    [[undefined, 1], ["add", 0], ["replace", 1]]);
+  const suggestion = entries[1]!;
+  const updated = appendReviewComment(source, suggestion, '{author="Reviewer">>Please clarify<<}');
+  const reviewed = reviewEntries(updated, parseMarks(updated));
+  assert.equal(reviewed[1]?.comments[0]?.text, "Please clarify");
+  assert.equal(reviewed[1]?.comments[0]?.author, "Reviewer");
+  const rendered = previewMarkdown(updated, parseMarks(updated), reviewed).markdown;
+  assert.match(rendered, new RegExp(`data-t3-review-target="${suggestion.offset}" role="button" tabindex="0">new`));
+  assert.match(rendered, new RegExp(`data-t3-review-target="${suggestion.offset}" role="button" tabindex="0">Comment 2`));
 });

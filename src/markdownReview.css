@@ -1,0 +1,47 @@
+.t3-markdown-review {
+  --review-remove-ink: #861c24;
+  --review-remove-paper: #fce4e6;
+  --review-add-ink: #185331;
+  --review-add-paper: #e3f6ea;
+}
+
+.t3-markdown-review [data-t3-review-mark="deletion"] {
+  color: var(--review-remove-ink);
+  background-color: var(--review-remove-paper);
+  text-decoration: line-through currentColor;
+}
+
+.t3-markdown-review [data-t3-review-mark="addition"] {
+  color: var(--review-add-ink);
+  background-color: var(--review-add-paper);
+  text-decoration: underline currentColor;
+  text-underline-offset: 0.16em;
+}
+
+.t3-markdown-review [data-t3-review-mark="highlight"] {
+  color: #5e470e;
+  background-color: #f9edc7;
+}
+
+.t3-markdown-review [data-t3-review-mark="authored"] {
+  color: #134a65;
+  background-color: #e2f3f9;
+}
+
+.t3-markdown-review [data-t3-review-mark="comment"] {
+  margin-inline-start: 0.25rem;
+  padding-inline: 0.25rem;
+  border-radius: 0.25rem;
+  background-color: var(--muted);
+  color: var(--foreground);
+  font-size: 0.75rem;
+}
+
+.t3-markdown-review [data-t3-review-target] {
+  cursor: pointer;
+}
+
+.t3-markdown-review [data-t3-review-target]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}

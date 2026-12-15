@@ -76,30 +76,68 @@ export function commentThreads(source: string, marks: Mark[]): CommentThread[] {
   return threads;
 }
 
-function inlineMark(kind: string, text: string): string {
-  // Entities keep payloads literal and preserve surrounding Markdown flanking and whitespace.
-  const escaped = text.replace(/[&<>`*_~\\[\]$]/g, (character) => `&#${character.charCodeAt(0)};`);
-  return `<span data-t3-review-mark="${kind}">${escaped}</span>`;
+export type Suggestion = Mark & { kind: "add" | "delete" | "replace" };
+
+export type ReviewEntry = CommentThread & {
+  offset: number;
+  suggestion?: Suggestion;
+};
+
+function isSuggestion(mark: Mark): mark is Suggestion {
+  return mark.kind === "add" || mark.kind === "delete" || mark.kind === "replace";
 }
 
-export function previewMarkdown(source: string, marks: Mark[], threads: CommentThread[]) {
-  const numbers = new Map(threads.map((thread, index) => [thread.comments[0]?.start, index + 1]));
+export function reviewEntries(source: string, marks: Mark[]): ReviewEntry[] {
+  const entries = new Map<number, ReviewEntry>();
+  for (const mark of marks) {
+    if (isSuggestion(mark)) {
+      entries.set(mark.start, { offset: mark.start, anchor: mark, suggestion: mark, comments: [] });
+    }
+  }
+  for (const thread of commentThreads(source, marks)) {
+    const offset = thread.anchor?.start ?? thread.comments[0]!.start;
+    entries.set(offset, { ...entries.get(offset), ...thread, offset });
+  }
+  return [...entries.values()].sort((a, b) => a.offset - b.offset);
+}
+
+export function appendReviewComment(source: string, entry: ReviewEntry, markup: string): string {
+  const end = entry.comments.at(-1)?.end ?? entry.suggestion?.end;
+  return end === undefined ? source : source.slice(0, end) + markup + source.slice(end);
+}
+
+function inlineMark(kind: string, text: string, target: number | undefined): string {
+  // Entities keep payloads literal and preserve surrounding Markdown flanking and whitespace.
+  const escaped = text.replace(/[&<>`*_~\\[\]$]/g, (character) => `&#${character.charCodeAt(0)};`);
+  const control = target === undefined ? "" : ` data-t3-review-target="${target}" role="button" tabindex="0"`;
+  return `<span data-t3-review-mark="${kind}"${control}>${escaped}</span>`;
+}
+
+export function previewMarkdown(source: string, marks: Mark[], entries: ReviewEntry[]) {
+  const markers = new Map(entries.flatMap((entry, index) => {
+    const comment = entry.comments[0];
+    return comment ? [[comment.start, { label: index + 1, target: entry.offset }] as const] : [];
+  }));
+  const targets = new Map(entries.flatMap((entry) =>
+    entry.anchor ? [[entry.anchor.start, entry.offset] as const] : [],
+  ));
   let offset = 0;
   let markdown = "";
   const replacements: Array<{ start: number; end: number; sourceEnd: number }> = [];
   for (const mark of marks) {
     markdown += source.slice(offset, mark.start);
     const start = markdown.length;
-    const number = numbers.get(mark.start);
+    const marker = markers.get(mark.start);
+    const target = targets.get(mark.start);
     switch (mark.kind) {
-      case "add": markdown += inlineMark("addition", mark.text); break;
-      case "delete": markdown += inlineMark("deletion", mark.text); break;
+      case "add": markdown += inlineMark("addition", mark.text, target); break;
+      case "delete": markdown += inlineMark("deletion", mark.text, target); break;
       case "replace":
-        markdown += inlineMark("deletion", mark.text) + " " + inlineMark("addition", mark.replacement ?? "");
+        markdown += inlineMark("deletion", mark.text, target) + " " + inlineMark("addition", mark.replacement ?? "", target);
         break;
-      case "highlight": markdown += inlineMark("highlight", mark.text); break;
-      case "authored": markdown += inlineMark("authored", mark.text); break;
-      case "comment": if (number) markdown += inlineMark("comment", `Comment ${number}`); break;
+      case "highlight": markdown += inlineMark("highlight", mark.text, target); break;
+      case "authored": markdown += inlineMark("authored", mark.text, undefined); break;
+      case "comment": if (marker) markdown += inlineMark("comment", `Comment ${marker.label}`, marker.target); break;
     }
     replacements.push({ start, end: markdown.length, sourceEnd: mark.end });
     offset = mark.end;

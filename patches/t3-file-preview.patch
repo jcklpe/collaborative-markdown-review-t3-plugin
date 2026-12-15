@@ -132,7 +132,7 @@ diff --git a/packages/shared/src/markdownHast.ts b/packages/shared/src/markdownH
 index e09ffca1..00bc3386 100644
 --- a/packages/shared/src/markdownHast.ts
 +++ b/packages/shared/src/markdownHast.ts
-@@ -222,7 +222,11 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
+@@ -222,7 +222,14 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
      ],
      blockquote: [...(defaultSchema.attributes?.blockquote ?? []), "dataAlert"],
      // Spaces typed at the start of a user's line (keepLeadingWhitespace).
@@ -141,6 +141,9 @@ index e09ffca1..00bc3386 100644
 +      ...(defaultSchema.attributes?.span ?? []),
 +      "dataLeadingWhitespace",
 +      ["dataT3ReviewMark", "addition", "deletion", "highlight", "authored", "comment"],
++      ["dataT3ReviewTarget", /^\d+$/],
++      ["role", "button"],
++      ["tabIndex", 0],
 +    ],
      div: [...(defaultSchema.attributes?.div ?? []), ...CODEX_ARTIFACT_TEMPLATE_HAST_PROPERTIES],
      a: [...(defaultSchema.attributes?.a ?? []), "dataPullRequestAutolink"],
