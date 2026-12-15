@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { CheckIcon, PanelRightIcon } from "lucide-react";
+import { CheckIcon } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { readLocalStorageValue, useLocalStorage } from "~/hooks/useLocalStorage";
 import { Button } from "../ui/button";
@@ -22,6 +22,9 @@ import {
 } from "./criticMarkup";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { MarkdownReviewSelection, reviewTarget } from "./MarkdownReviewSelection";
+import { MarkdownReviewIcon, type ReviewIconVariant } from "./MarkdownReviewIcon";
+import { ReviewMessage, ReviewQuote, ReviewTimestamp } from "./MarkdownReviewMessage";
+import { formatReviewCitation } from "./markdownReviewCitation";
 import { useReviewAuthor } from "./markdownReviewPreferences";
 import "./markdownReview.css";
 
@@ -62,6 +65,7 @@ const localDiscussionSchema = Schema.Struct({
 });
 const historySchema = Schema.Array(localDiscussionSchema);
 const sameDiscussion = Schema.toEquivalence(Schema.UndefinedOr(localDiscussionSchema));
+const showIconComparison = import.meta.env.VITE_T3_MARKDOWN_REVIEW_ICON_PREVIEW === "1";
 const emptyHistory: readonly LocalDiscussion[] = [];
 
 export function MarkdownReview({
@@ -80,6 +84,7 @@ export function MarkdownReview({
   render: (preview: ReturnType<typeof previewMarkdown>) => ReactNode;
 }) {
   const [showReviewPane, setShowReviewPane] = useState(false);
+  const [reviewIcon, setReviewIcon] = useState<ReviewIconVariant>("rounded");
   const paneId = useId();
   const [selectedReview, setSelectedReview] = useState<{ offset: number }>();
   const pane = useRef<HTMLDivElement>(null);
@@ -224,16 +229,21 @@ export function MarkdownReview({
     }
 
     const context = entry
-      ? discussionComments(entry).map((item) => `${item.author ?? "You"}: ${item.text}`)
+      ? discussionComments(entry)
       : [];
-    if (entry?.suggestion?.replacement !== undefined)
-      context.unshift(`Proposed replacement: ${entry.suggestion.replacement}`);
-    context.push(`${authorName || "Your comment"}: ${text}`);
+    if (entry?.suggestion?.replacement !== undefined) {
+      context.unshift({
+        id: "suggestion",
+        author: "Proposed replacement",
+        text: entry.suggestion.replacement,
+      });
+    }
+    context.push({ id: "posted", ...(authorName ? { author: authorName } : {}), date, text });
     const startLine = start === undefined ? 0 : lineAt(source, start);
     const endLine = end === undefined ? startLine : lineAt(source, end - 1);
     onCite({
       quote,
-      text: context.join("\n"),
+      text: formatReviewCitation(context),
       startLine,
       endLine,
       savedToFile: next !== undefined,
@@ -363,7 +373,7 @@ export function MarkdownReview({
           aria-controls={showReviewPane ? paneId : undefined}
           onClick={() => setShowReviewPane(!showReviewPane)}
         >
-          <PanelRightIcon aria-hidden="true" />
+          <MarkdownReviewIcon variant={reviewIcon} />
           Review
         </Button>
       </div>
@@ -427,6 +437,28 @@ export function MarkdownReview({
           </FileExplorerPane>
         )}
       </div>
+      {showIconComparison && (
+        <div
+          role="group"
+          aria-label="Review icon comparison"
+          className="fixed right-3 top-1/2 z-40 flex -translate-y-1/2 gap-1 rounded-lg border border-border bg-background p-1.5 shadow-md"
+        >
+          {(["rounded", "angular"] as const).map((variant) => (
+            <Button
+              key={variant}
+              type="button"
+              size="xs"
+              variant={reviewIcon === variant ? "secondary" : "ghost"}
+              aria-label={variant === "rounded" ? "Use rounded review icon" : "Use angular review icon"}
+              aria-pressed={reviewIcon === variant}
+              onClick={() => setReviewIcon(variant)}
+            >
+              <MarkdownReviewIcon variant={variant} />
+              {variant === "rounded" ? "Rounded" : "Angular"}
+            </Button>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
@@ -492,9 +524,7 @@ function ReviewCard({
         <p className="text-xs text-muted-foreground">Passage changed or moved.</p>
       )}
       {!suggestion && (anchor || local) && (
-        <blockquote className="wrap-break-word border-l-2 border-border pl-2 text-muted-foreground">
-          {quote}
-        </blockquote>
+        <ReviewQuote>{quote}</ReviewQuote>
       )}
       <ol className="space-y-2.5">
         {suggestion && (
@@ -579,96 +609,5 @@ function ReviewCard({
         </div>
       </form>
     </article>
-  );
-}
-
-function ReviewMessage({
-  author,
-  date,
-  continuing,
-  children,
-}: {
-  author: string | undefined;
-  date: string | undefined;
-  continuing?: boolean;
-  children: ReactNode;
-}) {
-  const name = author ?? "You";
-  return (
-    <li className="flex min-w-0 items-start gap-2">
-      {continuing ? (
-        <span className="w-7 shrink-0" aria-label={name} />
-      ) : (
-        <ReviewAvatar name={name} />
-      )}
-      <div className="min-w-0 space-y-1">
-        {(!continuing || date) && (
-          <div>
-            {!continuing && <p className="wrap-break-word text-xs font-medium leading-4">{name}</p>}
-            {date && <ReviewTimestamp value={date} />}
-          </div>
-        )}
-        {children}
-      </div>
-    </li>
-  );
-}
-
-function ReviewTimestamp({ value }: { value: string }) {
-  const timed = value.includes("T");
-  const date = new Date(timed ? value : value + "T00:00:00");
-  if (Number.isNaN(date.valueOf()))
-    return <p className="text-[11px] text-muted-foreground">{value}</p>;
-  const now = new Date();
-  const day =
-    date.toDateString() === now.toDateString()
-      ? "Today"
-      : date.toLocaleDateString(undefined, {
-          month: "short",
-          day: "numeric",
-          ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
-        });
-  return (
-    <time
-      className="block text-[11px] leading-4 text-muted-foreground"
-      dateTime={value}
-      title={value}
-    >
-      {timed
-        ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) + " "
-        : ""}
-      {day}
-    </time>
-  );
-}
-
-function ReviewAvatar({ name }: { name: string }) {
-  const variant = /\b(?:claude|anthropic|haiku|sonnet|opus)\b/i.test(name)
-    ? "claude"
-    : /\b(?:codex|gpt|openai)\b/i.test(name)
-      ? "codex"
-      : /\b(?:agent|gemini|antigravity|opencode|hermes|deepseek|qwen)\b/i.test(name)
-        ? "agent"
-        : undefined;
-  return (
-    <span
-      className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-semibold"
-      data-review-avatar={variant}
-      aria-hidden="true"
-    >
-      {variant ? (
-        <span className="t3-review-robot">
-          <i />
-          <i />
-        </span>
-      ) : (
-        name
-          .trim()
-          .split(/\s+/)
-          .slice(0, 2)
-          .map((part) => part[0]?.toUpperCase())
-          .join("")
-      )}
-    </span>
   );
 }

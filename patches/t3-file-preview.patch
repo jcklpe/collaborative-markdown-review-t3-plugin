@@ -1,3 +1,38 @@
+diff --git a/apps/web/src/components/composerContextPresentation.tsx b/apps/web/src/components/composerContextPresentation.tsx
+index 4839ef87..e2fa2f70 100644
+--- a/apps/web/src/components/composerContextPresentation.tsx
++++ b/apps/web/src/components/composerContextPresentation.tsx
+@@ -2,6 +2,8 @@ import ChatMarkdown from "./ChatMarkdown";
+ import type { MarkdownExtensions } from "~/markdown/wordsHast";
+ import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
+ import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
++import { MarkdownReviewCitationDetails } from "./files/MarkdownReviewCitationDetails";
++import { isMarkdownReviewCitation } from "./files/markdownReviewCitation";
+ import type {
+   ChatAttachment,
+   ComposerContextId,
+@@ -428,6 +430,21 @@ const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWh
+
+ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentContext }) {
+   const messages = useMessages();
++  if (isMarkdownReviewCitation(comment.sectionId, comment.text)) {
++    return (
++      <MarkdownReviewCitationDetails
++        filePath={comment.filePath}
++        location={
++          <>
++            {reviewCommentSectionText(comment.sectionTitle, messages)} ·{" "}
++            {reviewCommentRangeText(comment.rangeLabel, messages)}
++          </>
++        }
++        quote={comment.diff}
++        text={comment.text}
++      />
++    );
++  }
+   return (
+     <div className="space-y-2 overflow-hidden rounded-lg border border-border/70 bg-background/70 p-3">
+       <div className="space-y-1">
 diff --git a/apps/web/src/components/files/FileExplorerPane.tsx b/apps/web/src/components/files/FileExplorerPane.tsx
 index 813cd375..0a3c1501 100644
 --- a/apps/web/src/components/files/FileExplorerPane.tsx
@@ -28,9 +63,10 @@ index 813cd375..0a3c1501 100644
          "relative flex min-h-0 min-w-0 shrink-0 bg-background",
          resizable ? "border-l border-border/60" : "flex-1",
 diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/components/files/FilePreviewPanel.tsx
+index 01001d15..b0af8559 100644
 --- a/apps/web/src/components/files/FilePreviewPanel.tsx
 +++ b/apps/web/src/components/files/FilePreviewPanel.tsx
-@@ -82,7 +82,8 @@
+@@ -82,7 +82,8 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
  import { cn } from "~/lib/utils";
  import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
  import type { ChatFileAttachment } from "~/types";
@@ -40,16 +76,20 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
  import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
  import { ScrollArea } from "~/components/ui/scroll-area";
  import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-@@ -110,6 +111,8 @@
+@@ -110,6 +111,12 @@ import { FileExplorerPane } from "./FileExplorerPane";
  import { FileBreadcrumbs } from "./FileBreadcrumbs";
  import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
  import { ChunkedMarkdown } from "./ChunkedMarkdown";
 +import { MarkdownReview } from "./MarkdownReview";
-+import { savedReviewSectionPrefix } from "./markdownReviewPreferences";
++import {
++  markdownReviewSectionPrefix,
++  renderedReviewSelection,
++  savedReviewSectionPrefix,
++} from "./markdownReviewCitation";
  import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
  import { splitMarkdown } from "@t3tools/shared/markdownChunks";
  import {
-@@ -1250,14 +1253,15 @@
+@@ -1250,14 +1257,15 @@ function RenderedMarkdownSurface({
    cwd,
    relativePath,
    contents,
@@ -66,7 +106,7 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
    | "revealLine"
    | "revealRequestId"
    | "wordWrap"
-@@ -1266,30 +1270,125 @@
+@@ -1266,30 +1274,121 @@ function RenderedMarkdownSurface({
  > & {
    threadRef: ScopedThreadRef;
    readOnly: boolean;
@@ -175,17 +215,13 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
 +          filePath: relativePath,
 +          startLine,
 +          endLine,
-+          text:
-+            text +
-+            "\n\nWhen writing CriticMarkup suggestions or replies, sign the mark with your actual provider and model in the author attribute. Keep replies on the same source line as the mark or preceding comment.",
++          text,
 +          contents: reviewSource,
 +        });
 +        addReviewComment(composerDraftTarget, {
 +          ...citation,
-+          ...(savedToFile ? { sectionId: savedReviewSectionPrefix + absolutePath } : {}),
-+          ...(startLine === 0
-+            ? { rangeLabel: "Rendered selection", startIndex: -1, endIndex: -1 }
-+            : {}),
++          sectionId: (savedToFile ? savedReviewSectionPrefix : markdownReviewSectionPrefix) + absolutePath,
++          ...(startLine === 0 ? { rangeLabel: renderedReviewSelection } : {}),
 +          diff: quote,
 +          fenceLanguage: "text",
 +        });
@@ -211,7 +247,7 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
      />
    );
  }
-@@ -2024,7 +2123,9 @@
+@@ -2024,7 +2123,9 @@ function FilePreviewPanelContent({
                  cwd={cwd}
                  relativePath={relativePath}
                  threadRef={threadRef}
@@ -222,9 +258,10 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
                  workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
                  readOnly={
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
+index f6fa7382..cd88c2cd 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
 +++ b/apps/web/src/components/settings/SettingsPanels.tsx
-@@ -2,6 +2,7 @@
+@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
  import { m as resolveMessage } from "~/i18n/messages";
  import { useAtomValue } from "@effect/atom-react";
  import { NotificationSettings } from "./NotificationSettings";
@@ -232,7 +269,7 @@ diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/
  import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
  import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
  import { PRIVACY_POLICY_URL } from "../../legalLinks";
-@@ -879,6 +880,8 @@
+@@ -879,6 +880,8 @@ export function GeneralSettingsPanel() {
    const setting = useSearchableSetting();
    const settings = useScopedSettings();
    const updateSettings = useUpdateScopedSettings();
@@ -241,7 +278,7 @@ diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/
    const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
      readLastEnabledProjectGroupingMode(),
    );
-@@ -888,6 +891,36 @@
+@@ -888,6 +891,36 @@ export function GeneralSettingsPanel() {
 
    return (
      <SettingsPageContainer>
@@ -279,30 +316,31 @@ diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/
          <NotificationSettings />
          <SettingsRow
 diff --git a/apps/web/src/lib/composerContextRecords.ts b/apps/web/src/lib/composerContextRecords.ts
+index fe2cbba7..c60571ad 100644
 --- a/apps/web/src/lib/composerContextRecords.ts
 +++ b/apps/web/src/lib/composerContextRecords.ts
-@@ -1,3 +1,7 @@
+@@ -1,3 +1,10 @@
 +import {
-+  readReviewGitCheckpoints,
++  markdownReviewRange,
++  reviewCheckpointRequest,
 +  savedReviewSectionPrefix,
-+} from "~/components/files/markdownReviewPreferences";
++  withoutReviewCheckpoint,
++} from "~/components/files/markdownReviewCitation";
++import { readReviewGitCheckpoints } from "~/components/files/markdownReviewPreferences";
  import {
    capitalizeTerm,
    sourceControlClients,
-@@ -621,6 +625,12 @@
-     : { ...base, kind: "file" };
- }
-
-+const legacyReviewCheckpointRequest =
-+  "\n\nReview checkpoint request: Before acting on these comments, follow the repository’s commit rules and use the commit-work skill if available. Verify the cited markup and comment are still on disk. If the file is tracked and the changes in it belong to this review, checkpoint just the annotated file in a local, path-scoped Git commit. Preserve unrelated staged work. Make at most one checkpoint per file in this message. Report the SHA, or why no checkpoint was made.";
-+
-+const reviewCheckpointRequest =
-+  "\n\nGit review checkpoint: Before editing, check repository rules and verify the cited markup is on disk. If the tracked file contains only this review’s changes, run `git --literal-pathspecs commit --only -m \"Checkpoint Markdown review\" -- <file>` from the repository root, with the one quoted repository-relative path. Keep it local. Report the SHA or why you skipped it.";
-+
- export function buildMessageContext(input: {
-   terminalContexts: ReadonlyArray<TerminalContextDraft>;
-   reviewComments: ReadonlyArray<ReviewCommentContext>;
-@@ -635,9 +645,31 @@
+@@ -461,8 +468,7 @@ export function reviewCommentContextRecord(
+     sectionId: comment.sectionId,
+     sectionTitle: comment.sectionTitle,
+     filePath: comment.filePath,
+-    startIndex: comment.startIndex,
+-    endIndex: comment.endIndex,
++    ...markdownReviewRange(comment),
+     rangeLabel: comment.rangeLabel,
+     text: clampContextText(comment.text, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
+     diff: clampContextText(comment.diff, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
+@@ -635,9 +641,28 @@ export function buildMessageContext(input: {
        attachment.type === "image" ? [attachment.id] : [],
      ),
    );
@@ -312,10 +350,7 @@ diff --git a/apps/web/src/lib/composerContextRecords.ts b/apps/web/src/lib/compo
 +    const record = reviewCommentContextRecord(comment);
 +    if (!record.sectionId.startsWith(savedReviewSectionPrefix)) return record;
 +    // A queued message edited back into a draft may already contain an earlier request.
-+    const previous = [reviewCheckpointRequest, legacyReviewCheckpointRequest].find((suffix) =>
-+      record.text.endsWith(suffix),
-+    );
-+    const commentText = previous ? record.text.slice(0, -previous.length) : record.text;
++    const commentText = withoutReviewCheckpoint(record.text);
 +    if (!requestCheckpoints || checkpointFiles.has(record.sectionId)) {
 +      return { ...record, text: commentText };
 +    }
@@ -324,8 +359,8 @@ diff --git a/apps/web/src/lib/composerContextRecords.ts b/apps/web/src/lib/compo
 +      ...record,
 +      text: clampContextText(
 +        commentText,
-+        COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS - reviewCheckpointRequest.length,
-+      ) + reviewCheckpointRequest,
++        COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS - reviewCheckpointRequest.length - 2,
++      ) + "\n\n" + reviewCheckpointRequest,
 +    };
 +  });
    const records: ComposerContextRecord[] = [
@@ -336,9 +371,10 @@ diff --git a/apps/web/src/lib/composerContextRecords.ts b/apps/web/src/lib/compo
      ...(input.environmentContexts ?? []),
      ...(input.replyTo ? [input.replyTo] : []),
 diff --git a/apps/web/src/lib/selectionActions.ts b/apps/web/src/lib/selectionActions.ts
+index ceca6741..84de81be 100644
 --- a/apps/web/src/lib/selectionActions.ts
 +++ b/apps/web/src/lib/selectionActions.ts
-@@ -62,6 +62,7 @@
+@@ -62,6 +62,7 @@ export function observeSelectionActions({
    getActionElement,
    restoreAfterScroll = false,
    immediateMultiClick = false,
@@ -346,7 +382,7 @@ diff --git a/apps/web/src/lib/selectionActions.ts b/apps/web/src/lib/selectionAc
    onSelection,
    onDismiss,
  }: {
-@@ -73,6 +74,7 @@
+@@ -73,6 +74,7 @@ export function observeSelectionActions({
     * interval. The action must then sit clear of the spot where a following click lands.
     */
    immediateMultiClick?: boolean;
@@ -354,7 +390,7 @@ diff --git a/apps/web/src/lib/selectionActions.ts b/apps/web/src/lib/selectionAc
    onSelection: () => void;
    onDismiss: (reason: "interaction" | "cancel") => void;
  }) {
-@@ -136,7 +138,8 @@
+@@ -136,7 +138,8 @@ export function observeSelectionActions({
    const onSelectionStart = (event: PointerEvent) => {
      if (!event.isPrimary) return;
      const target = event.target as Element | null;
@@ -365,7 +401,7 @@ diff --git a/apps/web/src/lib/selectionActions.ts b/apps/web/src/lib/selectionAc
      dismissed = !gestureActive;
    };
 diff --git a/packages/shared/src/markdownHast.ts b/packages/shared/src/markdownHast.ts
-index e09ffca1..00bc3386 100644
+index e09ffca1..963d9e01 100644
 --- a/packages/shared/src/markdownHast.ts
 +++ b/packages/shared/src/markdownHast.ts
 @@ -222,7 +222,14 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
