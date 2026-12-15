@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { commentMarkup, commentThreads, lineAt, parseMarks, previewMarkdown, resolveSuggestion, uniquePassage } from "./criticMarkup";
 
 type Citation = { quote: string; text: string; startLine: number; endLine: number };
@@ -17,11 +17,17 @@ export function MarkdownReview({
   const [text, setText] = useState("");
   const [author, setAuthor] = useState("");
   const [status, setStatus] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const marks = useMemo(() => review ? parseMarks(source) : [], [review, source]);
   const suggestions = marks.filter((mark) => mark.kind === "add" || mark.kind === "delete" || mark.kind === "replace");
   const threads = useMemo(() => commentThreads(source, marks), [source, marks]);
   const markdown = useMemo(() => review ? previewMarkdown(source, marks, threads) : source, [review, source, marks, threads]);
+
+  useEffect(() => {
+    const modal = dialog.current;
+    if (draft && modal && !modal.open) modal.showModal();
+  }, [draft]);
 
   function begin(quote: string, offset: number | undefined, replyAt?: number) {
     setDraft({ quote, source, ...(offset === undefined ? {} : { offset }), ...(replyAt === undefined ? {} : { replyAt }) });
@@ -32,12 +38,12 @@ export function MarkdownReview({
   function beginSelection() {
     const selection = surface.current?.ownerDocument.getSelection();
     if (!selection?.rangeCount || !surface.current?.contains(selection.getRangeAt(0).commonAncestorContainer)) {
-      setStatus("Select a passage in the rendered preview first.");
       return;
     }
     const quote = selection.toString().trim();
     if (!quote) return;
     begin(quote, uniquePassage(source, quote, marks));
+    selection.removeAllRanges();
   }
 
   function cite(quote: string, comment: string, offset: number | undefined, end = offset) {
@@ -87,28 +93,58 @@ export function MarkdownReview({
           setDraft(undefined);
           setStatus("");
         }}>Review mode</button>
-        {review && <button type="button" className={button} onPointerDown={(event) => event.preventDefault()} onClick={beginSelection}>Comment on selection</button>}
         {status && <span className="text-xs" role="status">{status}</span>}
       </div>
-      {review && draft && (
-        <div className="space-y-2 border-b p-4">
-          <blockquote className="border-l pl-2 text-sm">{draft.quote}</blockquote>
-          <label className="block text-xs">Comment<textarea className={field} value={text} onChange={(event) => setText(event.target.value)} /></label>
-          {!readOnly && (draft.offset !== undefined || draft.replyAt !== undefined) &&
-            <label className="block text-xs">Author<input className={field} value={author} onChange={(event) => setAuthor(event.target.value)} /></label>}
-          <div className="flex flex-wrap gap-2">
-            <button className={button} type="button" disabled={!text.trim()} onClick={() => {
-              cite(draft.quote, text.trim(), draft.source === source ? draft.offset : undefined,
-                draft.source === source && draft.offset !== undefined ? draft.offset + draft.quote.length - 1 : undefined);
-              setDraft(undefined);
-            }}>Add to reply</button>
+      {draft && (
+        <dialog
+          ref={dialog}
+          aria-labelledby="markdown-review-dialog-title"
+          className="m-auto w-[min(32rem,calc(100%-2rem))] rounded-xl border bg-background p-0 text-foreground shadow-xl backdrop:bg-black/40"
+          onCancel={() => setDraft(undefined)}
+        >
+          <form className="space-y-3 p-4" onSubmit={(event) => {
+            event.preventDefault();
+            if (!text.trim()) return;
+            if (draft.replyAt !== undefined) {
+              save();
+              return;
+            }
+            const offset = draft.source === source ? draft.offset : undefined;
+            cite(draft.quote, text.trim(), offset, offset === undefined ? undefined : offset + draft.quote.length - 1);
+            setDraft(undefined);
+          }}>
+            <h2 id="markdown-review-dialog-title" className="text-sm font-medium">
+              {draft.replyAt === undefined ? "Comment on selection" : "Reply to thread"}
+            </h2>
+            <blockquote className="max-h-32 overflow-auto border-l pl-2 text-sm">{draft.quote}</blockquote>
+            <label className="block text-xs">Comment
+              <textarea className={field} autoFocus value={text} onChange={(event) => setText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                    event.preventDefault();
+                    event.currentTarget.form?.requestSubmit();
+                  }
+                }}
+              />
+            </label>
             {!readOnly && (draft.offset !== undefined || draft.replyAt !== undefined) &&
-              <button className={button} type="button" disabled={!text.trim()} onClick={save}>Save to document</button>}
-            <button className={button} type="button" onClick={() => setDraft(undefined)}>Cancel</button>
-          </div>
-        </div>
+              <label className="block text-xs">Author for document saves<input className={field} value={author} onChange={(event) => setAuthor(event.target.value)} /></label>}
+            {status && <p className="text-xs" role="status">{status}</p>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button className={button} type="button" onClick={() => setDraft(undefined)}>Cancel</button>
+              {draft.replyAt === undefined && !readOnly && draft.offset !== undefined &&
+                <button className={button} type="button" disabled={!text.trim()} onClick={save}>Save to document</button>}
+              <button className={button + " bg-foreground text-background"} type="submit" disabled={!text.trim()}>
+                {draft.replyAt === undefined ? "Add comment" : "Save reply"}
+              </button>
+            </div>
+          </form>
+        </dialog>
       )}
-      <div className="flex min-h-0 flex-1 flex-col" ref={surface}>{render(markdown, review)}</div>
+      <div className="flex min-h-0 flex-1 flex-col" ref={surface}
+        onPointerUp={(event) => { if (event.button === 0 && !draft) beginSelection(); }}
+        onKeyUp={(event) => { if (event.key === "Shift" && !draft) beginSelection(); }}
+      >{render(markdown, review)}</div>
       {review && suggestions.length > 0 && (
         <aside className="max-h-[30vh] shrink-0 space-y-2 overflow-auto border-t p-4" aria-label="Suggested edits">
           <h2 className="text-sm font-medium">Suggested edits</h2>

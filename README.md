@@ -22,3 +22,5 @@ node --experimental-strip-types --test src/criticMarkup.test.ts
 
 ## Reviewing with an agent in T3
 Ask the agent to edit the Markdown file using attributed CriticMarkup. For example, `{author="Agent"~~existing wording~>proposed wording~~}` adds a proposal. To reply to an existing discussion, append `{author="Agent">>Reply text<<}` immediately after the last comment on the same source line. T3 displays the reply in the thread when it reads the updated file. You can reply from Review mode or attach the thread to your next chat message to ask the agent to respond. Acceptance and rejection apply the correct text and remove the proposal's attached rationale and replies, matching the review dialect. Keep discussions that should outlive a decision in a separate anchored thread.
+
+To try the review flow, open [the sample Markdown](examples/markdown-review.md) in T3's rendered file preview. Select text to open the comment dialog, then choose **Add comment** (or press Cmd/Ctrl+Enter) to attach it to the chat draft. Enable **Review mode** to see the sample suggestions and reply thread.

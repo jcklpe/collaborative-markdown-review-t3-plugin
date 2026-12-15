@@ -13,9 +13,9 @@ See [Markdown review](markdown-review.md) for the feature and distribution bound
 - [ ] Build and verify independent installation against stock T3. Document compatible releases, installation, rollback, and upstream attribution.
 
 ## Ready for human QA
-- Open the standalone review build against T3 `0.1.16-nightly.20261211.6068`. Select a plain-text passage, save a comment, and ask an agent to append an attributed reply to that thread, then reply to it again from T3.
+- Open the standalone review build against T3 `0.1.16-nightly.20261211.6068`. Open the [sample review file](../../examples/markdown-review.md). Select a plain-text passage, verify the dialog opens without a toolbar click, add it to the chat draft, then save a separate document comment and ask an agent to append an attributed reply to that thread, then reply to it again from T3.
 - Add two rendered selections to a single reply. Check the displayed quotes and file references in the draft and in the sent chat.
 - Open an existing document containing all six marks and check how each renders in T3. Accept and reject separate agent suggestions and verify the file contents.
 
 ## First implementation checkpoint
-The standalone build applies a release-specific adapter to clean T3 source. It uses native file-review attachments for chat feedback and the existing T3 file-save session for document comments. Parser tests and the stock nightly production build passed. Exact passage navigation from a sent attachment and complex source-range mapping remain open. Accept and Reject now resolve the three proposal types.
+The standalone build applies a release-specific adapter to clean T3 source. It uses native file-review attachments for chat feedback and the existing T3 file-save session for document comments. Parser tests and the stock nightly production build passed. Exact passage navigation from a sent attachment and complex source-range mapping remain open. Review in T3 is the primary QA path. Compatibility with Obsidian remains useful as a secondary check. Accept and Reject now resolve the three proposal types.

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { commentMarkup, commentThreads, parseMarks, previewMarkdown, resolveSuggestion, uniquePassage } from "./criticMarkup.ts";
 
 test("renders all marks and groups attributed replies on one source line", () => {
@@ -35,4 +36,14 @@ test("accepts and rejects each suggestion, removing its attached rationale only"
     assert.equal(resolveSuggestion(source, mark, false), rejected + " rest\n{>>other<<}");
     assert.equal(resolveSuggestion("stale " + source, mark, true), undefined);
   }
+});
+
+test("the in-app sample exercises every kind of review mark", () => {
+  const sample = readFileSync(new URL("../examples/markdown-review.md", import.meta.url), "utf8");
+  const marks = parseMarks(sample);
+  assert.deepEqual([...new Set(marks.map(({ kind }) => kind))].sort(),
+    ["add", "authored", "comment", "delete", "highlight", "replace"]);
+  const threads = commentThreads(sample, marks);
+  assert.deepEqual(threads.map(({ comments }) => comments.length), [1, 2]);
+  assert.equal(threads[1]?.anchor?.text, "a repair table");
 });
