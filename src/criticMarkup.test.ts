@@ -10,8 +10,14 @@ test("renders all marks and groups attributed replies on one source line", () =>
   assert.deepEqual(threads.map((thread) => thread.comments.length), [2, 1]);
   assert.equal(threads[0]?.anchor?.text, "span");
   assert.equal(threads[0]?.comments[1]?.author, "Agent");
-  assert.match(previewMarkdown(source, marks, threads), /\*\*span\*\* \*\*\[Comment 1\]\*\*/);
-  assert.match(previewMarkdown(source, marks, threads), /\*\*new\*\* ~~old~~ ~~before~~ \*\*after\*\* draft/);
+  const { markdown } = previewMarkdown(source, marks, threads);
+  assert.match(markdown, /data-t3-review-mark="highlight">span<\/span>/);
+  assert.match(markdown, /data-t3-review-mark="comment">Comment 1<\/span>/);
+  assert.match(markdown, /data-t3-review-mark="addition">new<\/span>/);
+  assert.match(markdown, /data-t3-review-mark="deletion">old<\/span>/);
+  assert.match(markdown, /data-t3-review-mark="deletion">before<\/span> <span data-t3-review-mark="addition">after<\/span>/);
+  assert.match(markdown, /data-t3-review-mark="authored">draft<\/span>/);
+  assert.doesNotMatch(markdown, /First|Reply|author=/);
 });
 
 test("keeps code and malformed markup literal and refuses ambiguous anchors", () => {
@@ -46,4 +52,16 @@ test("the in-app sample exercises every kind of review mark", () => {
   const threads = commentThreads(sample, marks);
   assert.deepEqual(threads.map(({ comments }) => comments.length), [1, 2]);
   assert.equal(threads[1]?.anchor?.text, "a repair table");
+});
+
+test("inline edits preserve adjacent words and task offsets without injecting payload HTML", () => {
+  const source = 'Bring a card{++ and photo ID++}. We {--always --}have gloves. {++<img src=x>++}\n- [ ] Check stock';
+  const marks = parseMarks(source);
+  const { markdown, sourceOffset } = previewMarkdown(source, marks, commentThreads(source, marks));
+  assert.match(markdown, /card<span data-t3-review-mark="addition"> and photo ID<\/span>\./);
+  assert.match(markdown, /deletion">always <\/span>have gloves/);
+  assert.match(markdown, /&#60;img src=x&#62;/);
+  assert.doesNotMatch(markdown, /<img/);
+  assert.equal(sourceOffset(markdown.indexOf("[ ]")), source.indexOf("[ ]"));
+  assert.equal(sourceOffset(markdown.indexOf("photo ID")), undefined);
 });

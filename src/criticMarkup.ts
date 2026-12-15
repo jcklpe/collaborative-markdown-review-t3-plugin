@@ -76,24 +76,48 @@ export function commentThreads(source: string, marks: Mark[]): CommentThread[] {
   return threads;
 }
 
-export function previewMarkdown(source: string, marks: Mark[], threads: CommentThread[]): string {
+function inlineMark(kind: string, text: string): string {
+  // Entities keep payloads literal and preserve surrounding Markdown flanking and whitespace.
+  const escaped = text.replace(/[&<>`*_~\\[\]$]/g, (character) => `&#${character.charCodeAt(0)};`);
+  return `<span data-t3-review-mark="${kind}">${escaped}</span>`;
+}
+
+export function previewMarkdown(source: string, marks: Mark[], threads: CommentThread[]) {
   const numbers = new Map(threads.map((thread, index) => [thread.comments[0]?.start, index + 1]));
   let offset = 0;
-  const result: string[] = [];
+  let markdown = "";
+  const replacements: Array<{ start: number; end: number; sourceEnd: number }> = [];
   for (const mark of marks) {
-    result.push(source.slice(offset, mark.start));
+    markdown += source.slice(offset, mark.start);
+    const start = markdown.length;
     const number = numbers.get(mark.start);
     switch (mark.kind) {
-      case "add": result.push(`**${mark.text}**`); break;
-      case "delete": result.push(`~~${mark.text}~~`); break;
-      case "replace": result.push(`~~${mark.text}~~ **${mark.replacement}**`); break;
-      case "highlight": result.push(`**${mark.text}**`); break;
-      case "authored": result.push(mark.text); break;
-      case "comment": if (number) result.push(` **[Comment ${number}]**`); break;
+      case "add": markdown += inlineMark("addition", mark.text); break;
+      case "delete": markdown += inlineMark("deletion", mark.text); break;
+      case "replace":
+        markdown += inlineMark("deletion", mark.text) + " " + inlineMark("addition", mark.replacement ?? "");
+        break;
+      case "highlight": markdown += inlineMark("highlight", mark.text); break;
+      case "authored": markdown += inlineMark("authored", mark.text); break;
+      case "comment": if (number) markdown += inlineMark("comment", `Comment ${number}`); break;
     }
+    replacements.push({ start, end: markdown.length, sourceEnd: mark.end });
     offset = mark.end;
   }
-  return result.join("") + source.slice(offset);
+  markdown += source.slice(offset);
+
+  return {
+    markdown,
+    sourceOffset(renderedOffset: number): number | undefined {
+      let delta = 0;
+      for (const { start, end, sourceEnd } of replacements) {
+        if (renderedOffset < start) break;
+        if (renderedOffset < end) return undefined;
+        delta = sourceEnd - end;
+      }
+      return renderedOffset + delta;
+    },
+  };
 }
 
 export function lineAt(source: string, offset: number): number {

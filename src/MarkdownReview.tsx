@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { PanelRight } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { commentMarkup, commentThreads, lineAt, parseMarks, previewMarkdown, resolveSuggestion, uniquePassage } from "./criticMarkup";
+import { FileExplorerPane } from "./FileExplorerPane";
 
 type Citation = { quote: string; text: string; startLine: number; endLine: number };
 
@@ -10,19 +12,20 @@ export function MarkdownReview({
   readOnly: boolean;
   onSave: (expected: string, next: string) => boolean;
   onCite: (citation: Citation) => void;
-  render: (markdown: string, review: boolean) => ReactNode;
+  render: (preview: ReturnType<typeof previewMarkdown>) => ReactNode;
 }) {
-  const [review, setReview] = useState(false);
+  const [showReviewPane, setShowReviewPane] = useState(false);
+  const paneId = useId();
   const [draft, setDraft] = useState<{ quote: string; source: string; offset?: number; replyAt?: number }>();
   const [text, setText] = useState("");
   const [author, setAuthor] = useState("");
   const [status, setStatus] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const surface = useRef<HTMLDivElement>(null);
-  const marks = useMemo(() => review ? parseMarks(source) : [], [review, source]);
+  const marks = useMemo(() => parseMarks(source), [source]);
   const suggestions = marks.filter((mark) => mark.kind === "add" || mark.kind === "delete" || mark.kind === "replace");
   const threads = useMemo(() => commentThreads(source, marks), [source, marks]);
-  const markdown = useMemo(() => review ? previewMarkdown(source, marks, threads) : source, [review, source, marks, threads]);
+  const preview = useMemo(() => previewMarkdown(source, marks, threads), [source, marks, threads]);
 
   useEffect(() => {
     const modal = dialog.current;
@@ -87,13 +90,18 @@ export function MarkdownReview({
 
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Markdown review">
-      <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
-        <button type="button" className={button} aria-pressed={review} onClick={() => {
-          setReview(!review);
-          setDraft(undefined);
-          setStatus("");
-        }}>Review mode</button>
-        {status && <span className="text-xs" role="status">{status}</span>}
+      <div className="flex shrink-0 items-center justify-end gap-2 border-b border-border/60 px-3 py-1">
+        {status && <span className="mr-auto text-xs" role="status">{status}</span>}
+        <button
+          type="button"
+          className="flex items-center gap-1.5 rounded px-2 py-1 text-xs hover:bg-muted aria-expanded:bg-muted"
+          aria-expanded={showReviewPane}
+          aria-controls={showReviewPane ? paneId : undefined}
+          onClick={() => setShowReviewPane(!showReviewPane)}
+        >
+          <PanelRight className="size-3.5" aria-hidden="true" />
+          Review
+        </button>
       </div>
       {draft && (
         <dialog
@@ -141,69 +149,87 @@ export function MarkdownReview({
           </form>
         </dialog>
       )}
-      <div className="flex min-h-0 flex-1 flex-col" ref={surface}
-        onPointerUp={(event) => { if (event.button === 0 && !draft) beginSelection(); }}
-        onKeyUp={(event) => { if (event.key === "Shift" && !draft) beginSelection(); }}
-      >{render(markdown, review)}</div>
-      {review && suggestions.length > 0 && (
-        <aside className="max-h-[30vh] shrink-0 space-y-2 overflow-auto border-t p-4" aria-label="Suggested edits">
-          <h2 className="text-sm font-medium">Suggested edits</h2>
-          {suggestions.map((mark) => {
-            const rationale = threads.find(({ anchor }) => anchor?.start === mark.start);
-            return (
-              <article className="space-y-1 rounded border p-2 text-sm" key={mark.start}>
-                <p className="text-xs font-medium">{mark.author ?? "Unattributed"} · Line {lineAt(source, mark.start)}</p>
-                {mark.kind !== "add" && <del className="block">{mark.text}</del>}
-                {mark.kind !== "delete" && <ins className="block">{mark.replacement ?? mark.text}</ins>}
-                {rationale?.comments.map((comment) => (
-                  <p key={comment.start}>{comment.author ?? "Unattributed"}: {comment.text}</p>
-                ))}
-                {!readOnly && <div className="flex gap-2">
-                  {[true, false].map((accept) => (
-                    <button className={button} type="button" key={String(accept)} onClick={() => {
-                      const next = resolveSuggestion(source, mark, accept);
-                      if (next === undefined || !onSave(source, next)) {
-                        setStatus("The file changed. Review the updated suggestion first.");
-                        return;
-                      }
-                      setStatus(accept ? "Suggestion accepted." : "Suggestion rejected.");
-                    }}>{accept ? "Accept" : "Reject"}</button>
-                  ))}
-                </div>}
-              </article>
-            );
-          })}
-        </aside>
-      )}
-      {review && threads.length > 0 && (
-        <aside className="max-h-[35vh] shrink-0 space-y-3 overflow-auto border-t p-4" aria-label="Document comment threads">
-          <h2 className="text-sm font-medium">Comment threads</h2>
-          {threads.map(({ anchor, comments }, index) => {
-            const first = comments[0]!;
-            const last = comments.at(-1)!;
-            const offset = anchor?.start ?? first.start;
-            const quote = anchor?.text ?? source.split(/\r\n|\r|\n/)[lineAt(source, first.start) - 1]?.trim() ?? "";
-            return (
-              <article className="space-y-2 rounded border p-3 text-sm" key={first.start}>
-                <h3 className="font-medium">Comment {index + 1} · Line {lineAt(source, offset)}</h3>
-                {anchor && <blockquote className="border-l pl-2">{quote}</blockquote>}
-                <ol className="space-y-2">
-                  {comments.map((comment) => (
-                    <li key={comment.start}><span className="text-xs font-medium">{comment.author ?? "Unattributed"}{comment.date ? ` · ${comment.date}` : ""}</span><p className="whitespace-pre-wrap">{comment.text}</p></li>
-                  ))}
-                </ol>
-                <div className="flex flex-wrap gap-2">
-                  {!readOnly && <button className={button} type="button" onClick={() => begin(quote, offset, last.end)}>Reply to thread</button>}
-                  <button className={button} type="button" onClick={() => cite(
-                    quote, comments.map((comment) => `${comment.author ?? "Unattributed"}: ${comment.text}`).join("\n"),
-                    offset, last.end - 1,
-                  )}>Add thread to reply</button>
-                </div>
-              </article>
-            );
-          })}
-        </aside>
-      )}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div
+          className="flex min-h-0 min-w-0 flex-1 flex-col [&_[data-t3-review-mark=addition]]:bg-emerald-500/15 [&_[data-t3-review-mark=addition]]:underline [&_[data-t3-review-mark=deletion]]:bg-rose-500/15 [&_[data-t3-review-mark=deletion]]:line-through [&_[data-t3-review-mark=highlight]]:bg-amber-500/20 [&_[data-t3-review-mark=authored]]:bg-sky-500/15 [&_[data-t3-review-mark=comment]]:ml-1 [&_[data-t3-review-mark=comment]]:rounded [&_[data-t3-review-mark=comment]]:bg-muted [&_[data-t3-review-mark=comment]]:px-1 [&_[data-t3-review-mark=comment]]:text-xs"
+          ref={surface}
+          onPointerUp={(event) => { if (event.button === 0 && !draft) beginSelection(); }}
+          onKeyUp={(event) => { if (event.key === "Shift" && !draft) beginSelection(); }}
+        >{render(preview)}</div>
+        {showReviewPane && (
+          <FileExplorerPane
+            resizable
+            storageKey="markdownEditingT3Plugin.reviewPaneWidth"
+            defaultWidth={300}
+            defaultWidthFraction={0.42}
+            label="Document review"
+            resizeLabel="Resize document review"
+          >
+            <div id={paneId} className="min-h-0 min-w-0 flex-1 space-y-4 overflow-auto p-3">
+              {!suggestions.length && !threads.length && <p className="text-sm text-muted-foreground">No comments or suggested edits.</p>}
+              {suggestions.length > 0 && (
+                <section className="space-y-2" aria-label="Suggested edits">
+                  <h2 className="text-sm font-medium">Suggested edits</h2>
+                  {suggestions.map((mark) => {
+                    const rationale = threads.find(({ anchor }) => anchor?.start === mark.start);
+                    return (
+                      <article className="space-y-1 rounded border p-2 text-sm" key={mark.start}>
+                        <p className="text-xs font-medium">{mark.author ?? "Unattributed"} · Line {lineAt(source, mark.start)}</p>
+                        {mark.kind !== "add" && <del className="block">{mark.text}</del>}
+                        {mark.kind !== "delete" && <ins className="block">{mark.replacement ?? mark.text}</ins>}
+                        {rationale?.comments.map((comment) => (
+                          <p key={comment.start}>{comment.author ?? "Unattributed"}: {comment.text}</p>
+                        ))}
+                        {!readOnly && <div className="flex gap-2">
+                          {[true, false].map((accept) => (
+                            <button className={button} type="button" key={String(accept)} onClick={() => {
+                              const next = resolveSuggestion(source, mark, accept);
+                              if (next === undefined || !onSave(source, next)) {
+                                setStatus("The file changed. Review the updated suggestion first.");
+                                return;
+                              }
+                              setStatus(accept ? "Suggestion accepted." : "Suggestion rejected.");
+                            }}>{accept ? "Accept" : "Reject"}</button>
+                          ))}
+                        </div>}
+                      </article>
+                    );
+                  })}
+                </section>
+              )}
+              {threads.length > 0 && (
+                <section className="space-y-3" aria-label="Document comment threads">
+                  <h2 className="text-sm font-medium">Comment threads</h2>
+                  {threads.map(({ anchor, comments }, index) => {
+                    const first = comments[0]!;
+                    const last = comments.at(-1)!;
+                    const offset = anchor?.start ?? first.start;
+                    const quote = anchor?.text ?? source.split(/\r\n|\r|\n/)[lineAt(source, first.start) - 1]?.trim() ?? "";
+                    return (
+                      <article className="space-y-2 rounded border p-3 text-sm" key={first.start}>
+                        <h3 className="font-medium">Comment {index + 1} · Line {lineAt(source, offset)}</h3>
+                        {anchor && <blockquote className="border-l pl-2">{quote}</blockquote>}
+                        <ol className="space-y-2">
+                          {comments.map((comment) => (
+                            <li key={comment.start}><span className="text-xs font-medium">{comment.author ?? "Unattributed"}{comment.date ? ` · ${comment.date}` : ""}</span><p className="whitespace-pre-wrap">{comment.text}</p></li>
+                          ))}
+                        </ol>
+                        <div className="flex flex-wrap gap-2">
+                          {!readOnly && <button className={button} type="button" onClick={() => begin(quote, offset, last.end)}>Reply to thread</button>}
+                          <button className={button} type="button" onClick={() => cite(
+                            quote, comments.map((comment) => `${comment.author ?? "Unattributed"}: ${comment.text}`).join("\n"),
+                            offset, last.end - 1,
+                          )}>Add thread to reply</button>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </section>
+              )}
+            </div>
+          </FileExplorerPane>
+        )}
+      </div>
     </section>
   );
 }

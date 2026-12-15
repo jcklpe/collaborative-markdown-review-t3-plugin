@@ -1,5 +1,5 @@
 # markdown-editing-t3-plugin
-A planned independently installable T3 frontend extension for rendered Markdown review, CriticMarkup threads, and document citations. See [project work](TODO.md).
+An independently installable T3 frontend extension for rendered Markdown review, CriticMarkup threads, and document citations. See [project work](TODO.md).
 
 ## Preview build
 Requires Git and [Vite+](https://viteplus.dev). Build from the exact release installed in your T3 Code desktop app, including the nightly suffix if applicable.
@@ -10,9 +10,9 @@ bash build.sh 0.1.16-nightly.20261211.6068
 
 The command prints a generated frontend folder. In T3 Code, choose **View → Use Custom Frontend…** and select that folder. **View → Restore Bundled Frontend** rolls back. This build starts from stock T3 and has no Fleet or usage-ring dependency. A combining frontend can invoke `bash apply.sh /path/to/t3-source` before its normal web build.
 
-Open a Markdown file in the rendered preview and enable **Review mode**. Use **Comment on selection** to queue feedback in the T3 composer or write an attributed comment into the file. Existing threads appear below the preview and support replies and attaching the entire thread to the composer. The standard T3 file-review attachment carries the path, selected text, and range when available.
+The rendered Markdown preview shows insertions, deletions, replacements, and highlights inline. Numbered markers show where comments are attached. The **Review** button opens a resizable sidebar next to the document with suggestion controls and comment threads. Select a passage to open the comment dialog and attach feedback to the T3 composer or save an attributed comment to the file. File-review attachments carry the path, selected text, and range when available.
 
-Document writes currently require a single-line comment and an unambiguous, plain-text source selection. Existing thread replies are appended to the same source line. Review mode uses simple Markdown styling for suggestion marks and keeps task checkboxes display-only. Accept and Reject resolve suggestions and remove their attached rationale thread. Direct navigation from a sent attachment to the exact passage are still open.
+Document writes currently require a single-line comment and an unambiguous, plain-text source selection. Existing thread replies are appended to the same source line. **Accept** and **Reject** resolve suggestions and remove their attached rationale thread. Direct navigation from a sent attachment to the exact passage remains open.
 
 Run the parser tests with Node.js 22.18 or later:
 
@@ -21,6 +21,6 @@ node --experimental-strip-types --test src/criticMarkup.test.ts
 ```
 
 ## Reviewing with an agent in T3
-Ask the agent to edit the Markdown file using attributed CriticMarkup. For example, `{author="Agent"~~existing wording~>proposed wording~~}` adds a proposal. To reply to an existing discussion, append `{author="Agent">>Reply text<<}` immediately after the last comment on the same source line. T3 displays the reply in the thread when it reads the updated file. You can reply from Review mode or attach the thread to your next chat message to ask the agent to respond. Acceptance and rejection apply the correct text and remove the proposal's attached rationale and replies, matching the review dialect. Keep discussions that should outlive a decision in a separate anchored thread.
+Ask the agent to edit the Markdown file using attributed CriticMarkup. For example, `{author="Agent"~~existing wording~>proposed wording~~}` adds a proposal. To reply to an existing discussion, append `{author="Agent">>Reply text<<}` immediately after the last comment on the same source line. T3 displays the reply in the thread when it reads the updated file. You can reply from the review sidebar or attach the thread to your next chat message to ask the agent to respond. Acceptance and rejection apply the correct text and remove the proposal's attached rationale and replies, matching the review dialect. Keep discussions that should outlive a decision in a separate anchored thread.
 
-To try the review flow, open [the sample Markdown](examples/markdown-review.md) in T3's rendered file preview. Select text to open the comment dialog, then choose **Add comment** (or press Cmd/Ctrl+Enter) to attach it to the chat draft. Enable **Review mode** to see the sample suggestions and reply thread.
+To try the review flow, open [the sample Markdown](examples/markdown-review.md) in T3's rendered file preview. Select text to open the comment dialog, then choose **Add comment** (or press Cmd/Ctrl+Enter) to attach it to the chat draft. Open the **Review** sidebar to see suggestion controls and the reply thread.
