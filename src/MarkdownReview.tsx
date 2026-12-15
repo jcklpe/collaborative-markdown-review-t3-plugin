@@ -31,7 +31,7 @@ import { ReviewInlineDiff, ReviewMessage, ReviewQuote, ReviewTimestamp } from ".
 import { archivedReviewCommentMarkup, archivedReviewProposal, formatReviewCitation, suggestedChangeCitationAuthor } from "./markdownReviewCitation";
 import { renderedReviewImage, renderedReviewLocation, renderedReviewRanges } from "./markdownReviewRenderedSelection";
 import { finishMarkdownReviewReveal, type MarkdownReviewReveal, type MarkdownReviewTarget } from "./markdownReviewReveal";
-import { useReviewAuthor, useReviewGitCheckpoints } from "./markdownReviewPreferences";
+import { useAutoArchiveDetachedReviews, useReviewAuthor, useReviewGitCheckpoints } from "./markdownReviewPreferences";
 import "./markdownReview.css";
 
 type Citation = {
@@ -82,6 +82,7 @@ const localDiscussionSchema = Schema.Struct({
 const historySchema = Schema.Array(localDiscussionSchema);
 const sameDiscussion = Schema.toEquivalence(Schema.UndefinedOr(localDiscussionSchema));
 const emptyHistory: readonly LocalDiscussion[] = [];
+const emptyDecisions: readonly string[] = [];
 
 function scrollReviewRange(range: Range): boolean {
   const target = range.startContainer.parentElement;
@@ -111,7 +112,7 @@ export function MarkdownReview({
   onRemoveCitation,
   reveal,
   onRevealQuote,
-  decisionCitations = [],
+  decisionCitations = emptyDecisions,
   getRenderedPassages,
   render,
 }: {
@@ -134,6 +135,7 @@ export function MarkdownReview({
   const [selectedReview, setSelectedReview] = useState<{ offset: number }>();
   const pane = useRef<HTMLDivElement>(null);
   const [author] = useReviewAuthor();
+  const [autoArchiveDetached] = useAutoArchiveDetachedReviews();
   const [gitCheckpoints, setGitCheckpoints] = useReviewGitCheckpoints();
   const [undo, setUndo] = useState<ReviewChange>();
   const [status, setStatus] = useState("");
@@ -150,22 +152,39 @@ export function MarkdownReview({
     () => previewMarkdown(source, review.marks, review.entries),
     [source, review],
   );
-  const openEntries = review.entries.filter((entry) => !isResolvedDiscussion(entry));
-  const archivedEntries = review.entries.filter(
-    (entry) => isResolvedDiscussion(entry) && !entry.local?.hidden,
-  );
   const renderedPassages = useMemo(
     () => history.length ? getRenderedPassages?.(preview.markdown) : undefined,
     [history.length, preview.markdown, getRenderedPassages],
   );
+  const { openEntries, archivedEntries } = useMemo(() => {
+    const openEntries: ReviewEntry[] = [];
+    const archivedEntries: ArchivedThread[] = [];
+    for (const entry of review.entries) {
+      const thread = entry.local;
+      const target = thread?.target;
+      const detached = autoArchiveDetached && entry.offset < 0 && thread && target && renderedPassages &&
+        (target.kind === "image"
+          ? !renderedPassages.images.includes(target.text)
+          : renderedReviewLocation(renderedPassages.text, thread.quote, target) === "missing");
+      const resolved = isResolvedDiscussion(entry);
+      if (!resolved && !detached) {
+        openEntries.push(entry);
+      } else if (thread && !thread.hidden) {
+        const proposal = archivedReviewProposal(thread, decisionCitations);
+        const quote = proposal ? (proposal.outcome === "accepted" ? proposal.after : proposal.before) : thread.quote;
+        archivedEntries.push({ entry, thread, proposal, quote, autoArchived: !resolved });
+      }
+    }
+    return { openEntries, archivedEntries };
+  }, [review.entries, autoArchiveDetached, renderedPassages, decisionCitations]);
   const renderedRanges = useRef(new Map<number, Range>());
 
   useLayoutEffect(() => {
     const view = surface?.ownerDocument.defaultView as typeof window | null | undefined;
     const registry = view?.CSS.highlights;
     if (!surface || !view?.Highlight || !registry) return;
-    const entries = review.entries.flatMap((entry) =>
-      entry.offset < 0 && entry.local && !isResolvedDiscussion(entry)
+    const entries = openEntries.flatMap((entry) =>
+      entry.offset < 0 && entry.local
         ? [{
             offset: entry.offset,
             quote: entry.local.quote,
@@ -205,8 +224,50 @@ export function MarkdownReview({
       renderedRanges.current.clear();
       if (!highlight.size && registry.get(name) === highlight) registry.delete(name);
     };
-  }, [surface, review.entries, renderedPassages]);
+  }, [surface, openEntries, renderedPassages]);
 
+  useLayoutEffect(() => {
+    const view = surface?.ownerDocument.defaultView as typeof window | null | undefined;
+    const registry = view?.CSS.highlights;
+    if (!showReviewPane || historyTab !== "resolved" || !surface || !view?.Highlight || !registry) return;
+    const entries = archivedEntries.filter(({ autoArchived, quote }) => !autoArchived && quote).map(({ entry, thread, quote }) => ({
+      offset: entry.offset,
+      quote,
+      ...(thread.target ? { target: thread.target } : {}),
+      matchContext: renderedPassages !== undefined && renderedReviewLocation(renderedPassages.text, quote) === "ambiguous",
+    }));
+    if (!entries.length) return;
+    const name = "t3-markdown-review-resolved";
+    const highlight = registry.get(name) ?? new view.Highlight();
+    registry.set(name, highlight);
+    const ranges = new Set<Range>();
+    const images = new Set<HTMLImageElement>();
+    const update = () => {
+      for (const range of ranges) highlight.delete(range);
+      ranges.clear();
+      for (const image of images) image.removeAttribute("data-t3-review-resolved");
+      images.clear();
+      for (const range of renderedReviewRanges(surface, entries).values()) {
+        ranges.add(range);
+        highlight.add(range);
+      }
+      for (const { target } of entries) {
+        const image = target?.kind === "image" ? renderedReviewImage(surface, target) : undefined;
+        if (!image) continue;
+        image.dataset.t3ReviewResolved = "";
+        images.add(image);
+      }
+    };
+    update();
+    const observer = new view.MutationObserver(update);
+    observer.observe(surface, { childList: true, subtree: true, characterData: true });
+    return () => {
+      observer.disconnect();
+      for (const range of ranges) highlight.delete(range);
+      for (const image of images) image.removeAttribute("data-t3-review-resolved");
+      if (!highlight.size && registry.get(name) === highlight) registry.delete(name);
+    };
+  }, [surface, showReviewPane, historyTab, archivedEntries, renderedPassages]);
 
   useEffect(() => {
     const view = surface?.ownerDocument.defaultView as typeof window | null | undefined;
@@ -583,9 +644,9 @@ export function MarkdownReview({
     setStatus("");
   }
 
-  function reopen(entry: ReviewEntry) {
+  function reopen(entry: ReviewEntry, quote: string) {
     const thread = entry.local;
-    if (!thread) return;
+    if (!thread || !thread.resolved || passageStatus(entry, quote) !== "linked") return;
     const markup = archivedReviewCommentMarkup(thread, decisionCitations);
     const restored = !readOnly && markup ? restoreCommentThread(source, marks, thread, markup) : undefined;
     const comments = restored ? thread.comments.filter(({ id }) => !id.startsWith("source-")) : thread.comments;
@@ -769,14 +830,11 @@ export function MarkdownReview({
                   ) : (
                     archivedEntries.length === 0
                       ? <p className="text-sm text-muted-foreground">No resolved discussions.</p>
-                      : archivedEntries.map((entry) => {
-                        if (!entry.local) return null;
-                        const proposal = archivedReviewProposal(entry.local, decisionCitations);
-                        const quote = proposal ? (proposal.outcome === "accepted" ? proposal.after : proposal.before) : entry.local.quote;
+                      : archivedEntries.map(({ entry, thread, proposal, quote, autoArchived }) => {
                         return (
-                          <ArchivedReviewCard key={entry.local.id} entry={entry} thread={entry.local}
+                          <ArchivedReviewCard key={thread.id} entry={entry} thread={thread} autoArchived={autoArchived}
                             proposal={proposal} passage={passageStatus(entry, quote)}
-                            onReveal={() => revealPassage(entry, quote)} onReopen={() => reopen(entry)} />
+                            onReveal={() => revealPassage(entry, quote)} onReopen={() => reopen(entry, quote)} />
                         );
                       })
                   )}
@@ -791,6 +849,13 @@ export function MarkdownReview({
 }
 
 type PassageStatus = "linked" | "missing" | "ambiguous";
+type ArchivedThread = {
+  entry: ReviewEntry;
+  thread: LocalDiscussion;
+  proposal: LocalDiscussion["proposal"];
+  quote: string;
+  autoArchived: boolean;
+};
 
 function ReviewPassageStatus({ passage, image }: { passage: PassageStatus; image: boolean }) {
   if (passage === "linked") return null;
@@ -800,16 +865,17 @@ function ReviewPassageStatus({ passage, image }: { passage: PassageStatus; image
 }
 
 function ArchivedReviewCard({
-  entry, thread, proposal, passage, onReveal, onReopen,
+  entry, thread, proposal, passage, autoArchived, onReveal, onReopen,
 }: {
   entry: ReviewEntry;
   thread: LocalDiscussion;
   proposal: LocalDiscussion["proposal"];
   passage: PassageStatus;
+  autoArchived: boolean;
   onReveal: () => void;
   onReopen: () => void;
 }) {
-  const title = !proposal ? "Resolved discussion" : proposal.outcome === "accepted" ? "Accepted suggestion" : "Rejected suggestion";
+  const title = autoArchived ? "Archived discussion" : !proposal ? "Resolved discussion" : proposal.outcome === "accepted" ? "Accepted suggestion" : "Rejected suggestion";
   return (
     <article className="space-y-3 rounded-lg border border-border bg-background p-3 text-sm">
       <div className="flex items-center justify-between gap-1">
@@ -820,7 +886,9 @@ function ArchivedReviewCard({
             </button>
           ) : title}
         </h3>
-        <Button size="xs" className="ml-auto" variant="outline" onClick={onReopen}>Reopen discussion</Button>
+        {!autoArchived && passage === "linked" && (
+          <Button size="xs" className="ml-auto" variant="outline" onClick={onReopen}>Reopen discussion</Button>
+        )}
       </div>
       <ReviewPassageStatus passage={passage} image={thread.target?.kind === "image"} />
       {proposal ? (

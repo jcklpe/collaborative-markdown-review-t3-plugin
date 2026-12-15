@@ -545,26 +545,27 @@ index 01001d15..7bbdd7b5 100644
                  workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
                  readOnly={
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index f6fa7382..268bb060 100644
+index f6fa7382..987d337e 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
 +++ b/apps/web/src/components/settings/SettingsPanels.tsx
 @@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
  import { m as resolveMessage } from "~/i18n/messages";
  import { useAtomValue } from "@effect/atom-react";
  import { NotificationSettings } from "./NotificationSettings";
-+import { useReviewAuthor } from "../files/markdownReviewPreferences";
++import { useAutoArchiveDetachedReviews, useReviewAuthor } from "../files/markdownReviewPreferences";
  import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
  import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
  import { PRIVACY_POLICY_URL } from "../../legalLinks";
-@@ -879,6 +880,7 @@ export function GeneralSettingsPanel() {
+@@ -879,6 +880,8 @@ export function GeneralSettingsPanel() {
    const setting = useSearchableSetting();
    const settings = useScopedSettings();
    const updateSettings = useUpdateScopedSettings();
 +  const [reviewAuthor, setReviewAuthor] = useReviewAuthor();
++  const [autoArchiveDetached, setAutoArchiveDetached] = useAutoArchiveDetachedReviews();
    const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
      readLastEnabledProjectGroupingMode(),
    );
-@@ -888,6 +890,24 @@ export function GeneralSettingsPanel() {
+@@ -888,6 +891,36 @@ export function GeneralSettingsPanel() {
 
    return (
      <SettingsPageContainer>
@@ -581,6 +582,18 @@ index f6fa7382..268bb060 100644
 +              value={reviewAuthor}
 +              onChange={(event) => setReviewAuthor(event.target.value)}
 +              className="w-full sm:w-48"
++            />
++          }
++        />
++        <SettingsRow
++          title={gt`Archive discussions when their passage disappears`}
++          description={gt`Move these discussions to Resolved until their passage can be found again.`}
++          devicePreference
++          control={
++            <Switch
++              checked={autoArchiveDetached}
++              onCheckedChange={setAutoArchiveDetached}
++              aria-label={gt`Archive discussions when their passage disappears`}
 +            />
 +          }
 +        />

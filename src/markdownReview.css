@@ -38,7 +38,7 @@
   cursor: pointer;
 }
 
-.t3-markdown-review img[data-t3-review-target] {
+.t3-markdown-review img:is([data-t3-review-target], [data-t3-review-resolved]) {
   outline: 2px solid var(--review-highlight-fg);
   outline-offset: 2px;
 }
@@ -50,6 +50,11 @@
 
 .t3-markdown-review ::highlight(t3-markdown-comment) {
   background-color: color-mix(in srgb, var(--primary) 32%, transparent);
+}
+
+.t3-markdown-review ::highlight(t3-markdown-review-resolved) {
+  background-color: var(--review-highlight-bg);
+  color: var(--review-highlight-fg);
 }
 
 .t3-markdown-review [data-review-avatar] {

@@ -7,6 +7,10 @@ export function useReviewAuthor() {
   return useLocalStorage("markdownEditingT3Plugin.author", "", Schema.String);
 }
 
+export function useAutoArchiveDetachedReviews() {
+  return useLocalStorage("markdownEditingT3Plugin.autoArchiveDetached", true, Schema.Boolean);
+}
+
 export function useReviewGitCheckpoints() {
   return useLocalStorage(checkpointKey, false, Schema.Boolean);
 }
