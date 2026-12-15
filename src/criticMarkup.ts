@@ -101,6 +101,11 @@ export type LocalDiscussion = {
   resolved: boolean;
 };
 
+export function isResolvedDiscussion(entry: ReviewEntry | undefined): boolean {
+  // Older versions could resolve the discussion on a proposal before its wording was decided.
+  return !entry?.suggestion && entry?.local?.resolved === true;
+}
+
 function isSuggestion(mark: Mark): mark is Suggestion {
   return mark.kind === "add" || mark.kind === "delete" || mark.kind === "replace";
 }
@@ -122,6 +127,13 @@ export function reviewEntries(source: string, marks: Mark[]): ReviewEntry[] {
 export function appendReviewComment(source: string, entry: ReviewEntry, markup: string): string {
   const end = entry.comments.at(-1)?.end ?? entry.suggestion?.end;
   return end === undefined ? source : source.slice(0, end) + markup + source.slice(end);
+}
+
+export function resolveCommentThread(source: string, entry: ReviewEntry): string | undefined {
+  const end = entry.comments.at(-1)?.end;
+  if (entry.suggestion || end === undefined) return undefined;
+  const text = entry.anchor?.kind === "highlight" ? entry.anchor.text : "";
+  return source.slice(0, entry.offset) + text + source.slice(end);
 }
 
 export function sourceAnchor(
@@ -211,19 +223,24 @@ export function discussionComments(entry: ReviewEntry): Array<ReviewComment & { 
   return comments;
 }
 
-function inlineMark(kind: string, text: string, target: number | undefined): string {
+function escapeReviewText(text: string): string {
   // Entities keep payloads literal and preserve surrounding Markdown flanking and whitespace.
-  const escaped = text.replace(/[&<>`*_~\\[\]$]/g, (character) => `&#${character.charCodeAt(0)};`);
+  return text.replace(/[&<>`*_~\\[\]$]/g, (character) => `&#${character.charCodeAt(0)};`);
+}
+
+function inlineMark(kind: string, text: string, target: number | undefined): string {
   const control = target === undefined ? "" : ` data-t3-review-target="${target}" role="button" tabindex="0"`;
-  return `<span data-t3-review-mark="${kind}"${control}>${escaped}</span>`;
+  return `<span data-t3-review-mark="${kind}"${control}>${escapeReviewText(text)}</span>`;
 }
 
 export function previewMarkdown(source: string, marks: Mark[], entries: ReviewEntry[]) {
-  const markers = new Map(entries.flatMap((entry, index) => {
+  const openEntries = entries.filter((entry) => !isResolvedDiscussion(entry));
+  const hiddenAnchors = new Set(entries.filter(isResolvedDiscussion).map((entry) => entry.anchor?.start));
+  const markers = new Map(openEntries.flatMap((entry, index) => {
     const comment = entry.comments[0];
     return comment ? [[comment.start, { label: index + 1, target: entry.offset }] as const] : [];
   }));
-  const targets = new Map(entries.flatMap((entry) =>
+  const targets = new Map(openEntries.flatMap((entry) =>
     entry.anchor ? [[entry.anchor.start, entry.offset] as const] : [],
   ));
   let offset = 0;
@@ -240,7 +257,9 @@ export function previewMarkdown(source: string, marks: Mark[], entries: ReviewEn
       case "replace":
         markdown += inlineMark("deletion", mark.text, target) + " " + inlineMark("addition", mark.replacement ?? "", target);
         break;
-      case "highlight": markdown += inlineMark("highlight", mark.text, target); break;
+      case "highlight":
+        markdown += hiddenAnchors.has(mark.start) ? escapeReviewText(mark.text) : inlineMark("highlight", mark.text, target);
+        break;
       case "authored": markdown += inlineMark("authored", mark.text, undefined); break;
       case "comment": if (marker) markdown += inlineMark("comment", `Comment ${marker.label}`, marker.target); break;
     }

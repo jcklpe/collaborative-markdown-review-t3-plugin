@@ -30,7 +30,7 @@ index 813cd375..0a3c1501 100644
 diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/components/files/FilePreviewPanel.tsx
 --- a/apps/web/src/components/files/FilePreviewPanel.tsx
 +++ b/apps/web/src/components/files/FilePreviewPanel.tsx
-@@ -110,6 +110,7 @@ import { FileExplorerPane } from "./FileExplorerPane";
+@@ -110,6 +110,7 @@
  import { FileBreadcrumbs } from "./FileBreadcrumbs";
  import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
  import { ChunkedMarkdown } from "./ChunkedMarkdown";
@@ -38,7 +38,7 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
  import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
  import { splitMarkdown } from "@t3tools/shared/markdownChunks";
  import {
-@@ -1250,6 +1251,7 @@ function RenderedMarkdownSurface({
+@@ -1250,14 +1251,15 @@
    cwd,
    relativePath,
    contents,
@@ -46,7 +46,8 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
    threadRef,
    workspaceMutationId,
    readOnly,
-@@ -1257,7 +1259,6 @@ function RenderedMarkdownSurface({
++  truncated,
+   onPendingChange,
  }: Omit<
    EditableFileSurfaceProps,
    | "resolvedTheme"
@@ -54,7 +55,12 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
    | "revealLine"
    | "revealRequestId"
    | "wordWrap"
-@@ -1270,6 +1271,7 @@ function RenderedMarkdownSurface({
+@@ -1266,10 +1268,12 @@
+ > & {
+   threadRef: ScopedThreadRef;
+   readOnly: boolean;
++  truncated: boolean;
+   workspaceMutationId: string | null;
  }) {
    const saveTarget = { environmentId, cwd, relativePath };
    useFileSaveSession(saveTarget, onPendingChange);
@@ -62,7 +68,7 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
    const math = useClientSettings((settings) => settings.mathRenderingEnabled);
    const onTaskListChange = readOnly
      ? undefined
-@@ -1283,13 +1285,52 @@ function RenderedMarkdownSurface({
+@@ -1283,13 +1287,69 @@
        };
 
    return (
@@ -77,6 +83,23 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
 +      source={contents}
 +      documentId={JSON.stringify([environmentId, resolvePathLinkTarget(relativePath, cwd)])}
 +      readOnly={readOnly}
++      onExport={
++        readOnly && !truncated
++          ? (contents) => {
++              const leaf = relativePath.replaceAll("\\", "/").split("/").at(-1) || "document.md";
++              const filename = leaf.replace(/(\.[^.]+)$/, ".reviewed$1");
++              const url = URL.createObjectURL(new Blob([contents], { type: "text/markdown;charset=utf-8" }));
++              try {
++                const link = document.createElement("a");
++                link.href = url;
++                link.download = filename;
++                link.click();
++              } finally {
++                setTimeout(() => URL.revokeObjectURL(url), 30_000);
++              }
++            }
++          : undefined
++      }
 +      onSave={(expected, next) => {
 +        const current = getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? contents;
 +        if (readOnly || current !== expected) return false;
@@ -122,14 +145,60 @@ diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/c
      />
    );
  }
-@@ -2024,6 +2065,7 @@ function FilePreviewPanelContent({
+@@ -2024,7 +2084,9 @@
                  cwd={cwd}
                  relativePath={relativePath}
                  threadRef={threadRef}
 +                composerDraftTarget={composerDraftTarget}
                  contents={file.data.contents}
++                truncated={file.data.truncated}
                  // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
                  workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
+                 readOnly={
+diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
+--- a/apps/web/src/components/settings/SettingsPanels.tsx
++++ b/apps/web/src/components/settings/SettingsPanels.tsx
+@@ -2,6 +2,7 @@
+ import { m as resolveMessage } from "~/i18n/messages";
+ import { useAtomValue } from "@effect/atom-react";
+ import { NotificationSettings } from "./NotificationSettings";
++import { useReviewAuthor } from "../files/markdownReviewPreferences";
+ import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
+ import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+ import { PRIVACY_POLICY_URL } from "../../legalLinks";
+@@ -879,6 +880,7 @@
+   const setting = useSearchableSetting();
+   const settings = useScopedSettings();
+   const updateSettings = useUpdateScopedSettings();
++  const [reviewAuthor, setReviewAuthor] = useReviewAuthor();
+   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
+     readLastEnabledProjectGroupingMode(),
+   );
+@@ -888,6 +890,24 @@
+
+   return (
+     <SettingsPageContainer>
++      <SettingsSection id="markdown-review" title={gt`Markdown review`}>
++        <SettingsRow
++          title={gt`Review author name`}
++          description={gt`Name used to sign your Markdown comments on this device.`}
++          devicePreference
++          control={
++            <Input
++              aria-label={gt`Review author name`}
++              autoComplete="name"
++              placeholder={gt`You`}
++              value={reviewAuthor}
++              onChange={(event) => setReviewAuthor(event.target.value)}
++              className="w-full sm:w-48"
++            />
++          }
++        />
++      </SettingsSection>
++
+       <SettingsSection id="notifications" title={gt`Notifications`}>
+         <NotificationSettings />
+         <SettingsRow
 diff --git a/apps/web/src/lib/selectionActions.ts b/apps/web/src/lib/selectionActions.ts
 --- a/apps/web/src/lib/selectionActions.ts
 +++ b/apps/web/src/lib/selectionActions.ts

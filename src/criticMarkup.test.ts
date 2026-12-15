@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { appendReviewComment, commentMarkup, commentThreads, discussionComments, parseMarks, previewMarkdown, resolveSuggestion, reviewEntries, sourceAnchor, uniquePassage, withLocalDiscussions } from "./criticMarkup.ts";
+import { appendReviewComment, commentMarkup, commentThreads, discussionComments, isResolvedDiscussion, parseMarks, previewMarkdown, resolveCommentThread, resolveSuggestion, reviewEntries, sourceAnchor, uniquePassage, withLocalDiscussions } from "./criticMarkup.ts";
 
 test("renders all marks and groups attributed replies on one source line", () => {
   const source = 'A {==span==}{author="Aslan">>First<<} {author="Agent">>Reply<<}\n{>>Other<<}\n{++new++} {--old--} {~~before~>after~~} {=+draft+=}';
@@ -128,4 +128,25 @@ test("writes a timestamped comment while keeping a local author optional", () =>
   assert.equal(comment?.author, undefined);
   assert.equal(comment?.date, stamp);
   assert.equal(comment?.text, "Check the hours");
+});
+
+test("resolving a standalone thread removes its markup and preserves the passage", () => {
+  const source = 'Use {author="Reviewer"==the repair table==}{>>Where is it?<<} {>>By the door.<<}. Leave {++this proposal++} and {==this highlight==} alone.';
+  const entries = reviewEntries(source, parseMarks(source));
+  assert.equal(resolveCommentThread(source, entries[0]!), "Use the repair table. Leave {++this proposal++} and {==this highlight==} alone.");
+  assert.equal(resolveCommentThread(source, entries[1]!), undefined);
+});
+
+test("a locally resolved source thread leaves plain text and renumbers active comments", () => {
+  const source = 'Use {==the repair table==}{>>Location?<<}. Try {==the wrench==}{>>Size?<<}.';
+  const marks = parseMarks(source);
+  const anchor = marks[0]!;
+  const { marks: previewMarks, entries } = withLocalDiscussions(source, marks, reviewEntries(source, marks), [{
+    id: "resolved", quote: anchor.text, target: sourceAnchor(source, anchor.start, anchor.end, "mark"), comments: [], resolved: true,
+  }]);
+  assert.equal(entries.filter((entry) => !isResolvedDiscussion(entry)).length, 1);
+  const { markdown } = previewMarkdown(source, previewMarks, entries);
+  assert.match(markdown, /^Use the repair table\./);
+  assert.match(markdown, /Comment 1<\/span>/);
+  assert.doesNotMatch(markdown, /Comment 2/);
 });

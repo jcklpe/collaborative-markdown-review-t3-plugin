@@ -12,7 +12,9 @@ The command prints a generated frontend folder. In T3 Code, choose **View → Us
 
 The rendered Markdown preview shows insertions, deletions, replacements, and highlights inline. Numbered markers show where comments are attached. The **Review** button opens a resizable sidebar with comments and suggested edits in document order. Click an inline edit or highlighted comment to focus its discussion. Select a passage and click **Comment** in the selection toolbar to open the composer beside the text. **Post comment** adds a reply to the review history and queues a citation in the chat draft with the selected text, file and available source range.
 
-A single-line comment on a known anchor in an editable preview is written as CriticMarkup. Replies are appended to the same source line. Read-only previews and comments without a writable anchor use T3’s local review history on that device. **Resolve discussion** collapses a comment thread until you reopen it. Suggestions are decided with **Accept** or **Reject**, which apply the chosen wording and remove any attached CriticMarkup thread. These actions require a writable preview. Direct navigation from a sent attachment to the exact passage remains open.
+A single-line comment on a known anchor in an editable preview is written as CriticMarkup. Replies are appended to the same source line. Read-only previews and comments without a writable anchor use T3’s local review history on that device. Set your signature in **Settings → General → Markdown review**. **Resolve discussion** removes the thread and its highlight from review while keeping the passage. For a read-only file, T3 hides the thread on this device.
+
+**Accept** and **Reject** ask you to confirm the decision. A writable preview saves the result into the file. A read-only preview of a complete file offers a revised download. The resulting Markdown contains the chosen wording with the suggestion and its attached CriticMarkup thread removed. Direct navigation from a sent attachment to the exact passage remains open.
 
 Run the parser tests with Node.js 22.18 or later:
 
