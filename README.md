@@ -10,7 +10,7 @@ https://github.com/user-attachments/assets/337083b6-bae9-4fe2-a6d7-0f386d8239c3
 
    ![A selected suggestion and its review card](docs/media/review-step-open.png)
 
-2. Select a passage, choose **Comment**, and post your reply. T3 adds a citation to the chat draft. Use the pencil on the draft citation to edit what you’ll send in chat.
+2. Select a passage, choose **Comment**, and post your reply. T3 adds a citation to the chat draft. Use the pencil on the draft citation to edit what you’ll send in chat. Click the quoted passage to find it in the file.
 
    ![The comment box anchored to the selected passage](docs/media/review-step-comment.png)
 
@@ -18,18 +18,18 @@ https://github.com/user-attachments/assets/337083b6-bae9-4fe2-a6d7-0f386d8239c3
 
    ![The Reject button on a suggestion card](docs/media/review-step-decide.png)
 
-Set your signature under **Settings → General → Collaborative Markdown Review**. T3 writes comments as [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-toolkit#the-basic-syntax) when the reply fits on one source line and the passage can be marked without changing the Markdown around it. Multiline replies, ambiguous quotes, and read-only files use local T3 storage.
+Set your signature under **Settings → General → Collaborative Markdown Review**. T3 writes comments as [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-toolkit#the-basic-syntax) when it can mark the passage without changing the Markdown around it. Line breaks in replies are encoded inside the inline mark. Ambiguous quotes and read-only files use local T3 storage.
 
 ## Review history
-**Keep resolved history** is on by default. The **Resolved** tab in the sidebar shows archived discussions and lets you reopen them. This history belongs to the T3 profile and file path on this device. A sent citation is a separate snapshot in chat.
+The **Resolved** tab in the sidebar shows archived discussions and lets you reopen them. This history belongs to the T3 profile and file path on this device. A sent citation is a separate snapshot in chat.
 
-**Git tracked changes** asks the agent to preserve a local, file-scoped checkpoint when you send a file-backed citation. Accepting or rejecting a suggestion attaches its prior markup and the decision, so the agent can check for a Git checkpoint after the decision. The agent reports the commit or why it skipped it. The local and Git options can be used independently.
+**Git tracked changes** asks the agent to preserve a local, file-scoped checkpoint when you send a file-backed citation. Accepting or rejecting a suggestion attaches its prior markup and the decision, so the agent can check for a Git checkpoint after the decision. The agent reports the commit or why it skipped it. T3 keeps local resolved history whether or not Git tracking is enabled.
 
 ## Add the Collaborative Markdown Review plugin to your T3 frontend
 Open your custom frontend repository and copy this prompt into your agent:
 
 ```text
-Add Collaborative Markdown Review to this T3 custom frontend. Vendor https://github.com/jcklpe/collaborative-markdown-review.git as a Git submodule under vendor/markdown-editing-t3-plugin. Initialize the submodule for fresh checkouts and pin its commit in this repository.
+Add Collaborative Markdown Review to this T3 custom frontend. Vendor https://github.com/jcklpe/collaborative-markdown-review.git as a Git submodule under plugins/collaborative-markdown-review. Initialize the submodule for fresh checkouts and pin its commit in this repository.
 
 Wire the submodule's apply.sh into the existing build. Run it against fresh T3 source after the frontend's own patches and before compiling the web frontend. Use the exact version from About T3 Code, including any nightly suffix.
 
@@ -40,9 +40,10 @@ For a quick trial with stock T3, run the submodule’s `build.sh` with your inst
 
 Try the [sample Markdown](examples/markdown-review.md). Open it from a registered local T3 workspace to try accepting and rejecting edits in place.
 
-## Working with agents
-The preview reads [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-toolkit#the-basic-syntax) with the author attributes from [Obsidian Track Changes](https://github.com/philphilphil/obsidian-track-changes). Agents can propose edits or reply by editing the same Markdown file. Use the actual provider and model in the author field and put replies directly after the preceding mark on the same source line. For example, `{author="Codex · GPT-6.2">>Use a specific return day.<<}` adds a signed reply.
+## What your agent sees
+A citation gives the agent the selected passage and its discussion. The preview reads [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-toolkit#the-basic-syntax) with the author attributes from [Obsidian Track Changes](https://github.com/philphilphil/obsidian-track-changes). Agents can propose edits or reply by editing the same Markdown file. Use the actual provider and model in the author field and put replies directly after the preceding mark on the same source line. For example, `{author="Codex · GPT-6.2">>Use a specific return day.<<}` adds a signed reply.
 
+## Development
 See [project work](TODO.md). Run the parser tests with Node.js 22.18 or later.
 
 ```sh

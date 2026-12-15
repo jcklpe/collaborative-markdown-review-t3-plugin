@@ -150,3 +150,12 @@ test("a locally resolved source thread leaves plain text and renumbers active co
   assert.match(markdown, /Comment 1<\/span>/);
   assert.doesNotMatch(markdown, /Comment 2/);
 });
+
+test("multiline attributed replies round trip on one Markdown source line", () => {
+  const text = "First paragraph.\n\nSecond paragraph & literal &#10;.";
+  const mark = commentMarkup(text, "Aslan", "2026-12-15")!;
+  assert.ok(!mark.includes("\n"));
+  assert.match(mark, /encoding="entities"/);
+  assert.equal(parseMarks(mark)[0]?.text, text);
+  assert.equal(parseMarks("{>>Literal &#10;<<}")[0]?.text, "Literal &#10;");
+});

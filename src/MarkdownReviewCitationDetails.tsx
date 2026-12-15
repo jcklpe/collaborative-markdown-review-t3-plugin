@@ -9,6 +9,7 @@ export function MarkdownReviewCitationDetails({
   quote,
   text,
   onOpenFile,
+  onRevealQuote,
   onSave,
   onCancel,
 }: {
@@ -16,6 +17,7 @@ export function MarkdownReviewCitationDetails({
   quote: string;
   text: string;
   onOpenFile?: () => void;
+  onRevealQuote?: () => void;
   onSave?: (text: string) => boolean;
   onCancel?: () => void;
 }) {
@@ -23,6 +25,16 @@ export function MarkdownReviewCitationDetails({
   const [draft, setDraft] = useState(comments.at(-1)?.text ?? "");
   const [error, setError] = useState(false);
   const fileName = filePath.replaceAll("\\", "/").split("/").at(-1) ?? filePath;
+  const quotedPassage = quote ? (
+    <ReviewQuote>
+      {onRevealQuote ? (
+        <button type="button" aria-label="Show quoted passage in file" onClick={onRevealQuote}
+          className="block w-full cursor-pointer rounded-sm text-start underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring">
+          {quote}
+        </button>
+      ) : quote}
+    </ReviewQuote>
+  ) : null;
   if (onSave) {
     return (
       <form
@@ -39,6 +51,7 @@ export function MarkdownReviewCitationDetails({
           setError(!onSave(next));
         }}
       >
+        {quotedPassage}
         <textarea
           aria-label="Edit draft review comment"
           className="field-sizing-content min-h-24 w-full resize-y rounded-md border border-input bg-background px-2 py-1.5 text-sm outline-none focus-visible:ring-1 focus-visible:ring-ring"
@@ -63,7 +76,7 @@ export function MarkdownReviewCitationDetails({
       ) : (
         <div className="truncate text-xs font-medium" title={filePath}>{fileName}</div>
       )}
-      {quote && <ReviewQuote>{quote}</ReviewQuote>}
+      {quotedPassage}
       <ol className="space-y-2.5">
         {comments.map(({ author, date, text }, index) => (
           <ReviewMessage key={index} author={author} date={date}

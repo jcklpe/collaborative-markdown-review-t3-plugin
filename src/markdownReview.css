@@ -123,3 +123,8 @@
   background-color: var(--review-highlight-bg);
   color: var(--review-highlight-fg);
 }
+
+.t3-markdown-review ::highlight(t3-markdown-review-reveal) {
+  color: #0a304f;
+  background-color: #9cdbff;
+}

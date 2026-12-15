@@ -28,7 +28,8 @@ import { MarkdownReviewIcon } from "./MarkdownReviewIcon";
 import { ReviewMessage, ReviewQuote, ReviewTimestamp } from "./MarkdownReviewMessage";
 import { formatReviewCitation } from "./markdownReviewCitation";
 import { renderedReviewRanges } from "./markdownReviewRenderedSelection";
-import { useResolvedReviewHistory, useReviewAuthor, useReviewGitCheckpoints } from "./markdownReviewPreferences";
+import { finishMarkdownReviewReveal, type MarkdownReviewReveal } from "./markdownReviewReveal";
+import { useReviewAuthor, useReviewGitCheckpoints } from "./markdownReviewPreferences";
 import "./markdownReview.css";
 
 type Citation = {
@@ -81,6 +82,7 @@ export function MarkdownReview({
   onSave,
   onCite,
   onRemoveCitation,
+  reveal,
   render,
 }: {
   source: string;
@@ -89,18 +91,17 @@ export function MarkdownReview({
   onSave: (expected: string, next: string) => boolean;
   onCite: (citation: Citation) => string | void;
   onRemoveCitation?: (id: string) => void;
+  reveal?: MarkdownReviewReveal | null;
   render: (preview: ReturnType<typeof previewMarkdown>) => ReactNode;
 }) {
   const [showReviewPane, setShowReviewPane] = useState(false);
   const [historyTab, setHistoryTab] = useState<"open" | "resolved">("open");
   const paneId = useId();
   const checkpointLabelId = useId();
-  const historyLabelId = useId();
   const [selectedReview, setSelectedReview] = useState<{ offset: number }>();
   const pane = useRef<HTMLDivElement>(null);
   const [author] = useReviewAuthor();
   const [gitCheckpoints, setGitCheckpoints] = useReviewGitCheckpoints();
-  const [keepResolved, setKeepResolved] = useResolvedReviewHistory();
   const [undo, setUndo] = useState<ReviewChange>();
   const [status, setStatus] = useState("");
   const [surface, setSurface] = useState<HTMLDivElement | null>(null);
@@ -151,6 +152,52 @@ export function MarkdownReview({
     };
   }, [surface, review.entries]);
 
+
+  useEffect(() => {
+    const view = surface?.ownerDocument.defaultView as typeof window | null | undefined;
+    const registry = view?.CSS.highlights;
+    if (!surface || !view?.Highlight || !registry || !reveal) return;
+
+    let timer: number | undefined;
+    let flash: Highlight | undefined;
+    const scrollToQuote = () => {
+      if (flash) return;
+      const range = renderedReviewRanges(surface, [{ offset: 0, quote: reveal.quote }]).get(0);
+      const target = range?.startContainer.parentElement;
+      if (!range || !target || !range.getClientRects().length) return;
+
+      const rect = range.getBoundingClientRect();
+      let scroller = target.parentElement;
+      while (scroller && (
+        scroller.scrollHeight <= scroller.clientHeight ||
+        !/^(auto|scroll)$/.test(view.getComputedStyle(scroller).overflowY)
+      )) {
+        scroller = scroller.parentElement;
+      }
+      if (scroller) {
+        const bounds = scroller.getBoundingClientRect();
+        scroller.scrollBy({ top: rect.top - bounds.top - (bounds.height - rect.height) / 2 });
+      } else {
+        target.scrollIntoView({ block: "center" });
+      }
+
+      flash = new view.Highlight(range);
+      flash.priority = 2;
+      registry.set("t3-markdown-review-reveal", flash);
+      observer.disconnect();
+      timer = view.setTimeout(() => finishMarkdownReviewReveal(reveal), 1_600);
+    };
+    const observer = new view.MutationObserver(scrollToQuote);
+    observer.observe(surface, { childList: true, subtree: true, characterData: true });
+    scrollToQuote();
+    return () => {
+      observer.disconnect();
+      if (timer !== undefined) view.clearTimeout(timer);
+      if (flash && registry.get("t3-markdown-review-reveal") === flash) {
+        registry.delete("t3-markdown-review-reveal");
+      }
+    };
+  }, [surface, reveal]);
 
   useEffect(() => {
     if (!showReviewPane || !selectedReview || historyTab !== "open") return;
@@ -368,7 +415,7 @@ export function MarkdownReview({
       if (next === undefined) return;
     }
 
-    const archive = keepResolved && replies.length > 0;
+    const archive = replies.length > 0;
     let localChange: ReviewChange["local"];
     if (fileEntry && next === undefined) {
       const dismissal = localDiscussion(entry, quote, undefined);
@@ -569,10 +616,6 @@ export function MarkdownReview({
                   title="Ask for a local Git checkpoint when sending review citations"
                 />
               </div>
-              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
-                <span id={historyLabelId} className="text-xs font-medium">Keep resolved history</span>
-                <Switch size="sm" checked={keepResolved} onCheckedChange={setKeepResolved} aria-labelledby={historyLabelId} />
-              </div>
               <div role="group" aria-label="Review discussions" className="flex shrink-0 gap-1 border-b border-border/60 px-3 py-1">
                 <Button size="xs" variant={historyTab === "open" ? "secondary" : "ghost"}
                   aria-pressed={historyTab === "open"} onClick={() => setHistoryTab("open")}>
@@ -685,7 +728,7 @@ function ReviewCard({
           </Button>
         )}
       </div>
-      {line === undefined && local?.target && (
+      {line === undefined && local?.target && local.target.kind !== "rendered" && (
         <p className="text-xs text-muted-foreground">Passage changed or moved.</p>
       )}
       {!suggestion && (anchor || local) && (

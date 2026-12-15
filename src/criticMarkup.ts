@@ -47,9 +47,13 @@ export function parseMarks(source: string): Mark[] {
     const attributes = Object.fromEntries(
       Array.from((match[3] ?? "").matchAll(/([a-z]+)="([^"]*)"/g), ([, key, value]) => [key, value]),
     );
+    const text = parts[0] ?? "";
+    const decoded = kind === "comment" && attributes.encoding === "entities"
+      ? text.replace(/&(?:amp|#10);/g, (entity) => entity === "&amp;" ? "&" : "\n")
+      : text;
     pattern.lastIndex = end + terminator.length + 1;
     marks.push({
-      start: match.index, end: pattern.lastIndex, kind, text: parts[0] ?? "",
+      start: match.index, end: pattern.lastIndex, kind, text: decoded,
       ...(parts.length === 2 ? { replacement: parts[1] } : {}),
       ...(attributes.author ? { author: attributes.author } : {}),
       ...(attributes.date ? { date: attributes.date } : {}),
@@ -308,13 +312,16 @@ export function commentMarkup(
   const payload = text.trim();
   if (
     !payload ||
-    /[\r\n]|<<\}|\{/.test(payload) ||
+    /<<\}|\{/.test(payload) ||
     /["{}\r\n]/.test(author) ||
     /["{}\r\n]/.test(date)
   )
     return undefined;
   const name = author ? `author="${author}" ` : "";
-  return `{${name}date="${date}">>${payload}<<}`;
+  const multiline = /[\r\n]/.test(payload);
+  const body = multiline ? payload.replaceAll("&", "&amp;").replace(/\r\n|\r|\n/g, "&#10;") : payload;
+  const encoding = multiline ? ' encoding="entities"' : "";
+  return `{${name}date="${date}"${encoding}>>${body}<<}`;
 }
 
 export function resolveSuggestion(source: string, mark: Mark, accept: boolean): string | undefined {

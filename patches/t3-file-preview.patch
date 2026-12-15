@@ -1,19 +1,24 @@
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index c101f866..b2c3f9e9 100644
+index c101f866..81c0f9af 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
-@@ -332,6 +332,7 @@ import {
+@@ -332,6 +332,8 @@ import {
    usePreparedConnection,
  } from "../../state/session";
  import type { ReviewCommentContext } from "../../reviewCommentContext";
++import { requestMarkdownReviewReveal } from "../files/markdownReviewReveal";
 +import { COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS } from "@t3tools/contracts";
  import { useComposerRestingTransition } from "./useComposerRestingTransition";
  import {
    ComposerCommandMenuLayer,
-@@ -988,6 +989,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -988,6 +990,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
          }
        : {}),
      openMention: (path: string) => useRightPanelStore.getState().openFile(routeThreadRef, path),
++    revealMarkdownReviewQuote: (path: string, quote: string) => {
++      requestMarkdownReviewReveal(routeThreadRef, path, gitCwd ?? "", quote);
++      useRightPanelStore.getState().openFile(routeThreadRef, path);
++    },
 +    editMarkdownReviewCitation: (id: string, expected: string, text: string) => {
 +      if (text.length > COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS) return false;
 +      const live = resolveLiveComposerDraftTarget(composerDraftTarget);
@@ -28,20 +33,21 @@ index c101f866..b2c3f9e9 100644
        const file = composerFiles.find((candidate) => candidate.id === fileId);
        if (file && isVideoAttachment(file)) {
 diff --git a/apps/web/src/components/chat/UserMessageReviewCommentCard.tsx b/apps/web/src/components/chat/UserMessageReviewCommentCard.tsx
-index 0bdd83cc..023ca3ba 100644
+index 0bdd83cc..e14f6af5 100644
 --- a/apps/web/src/components/chat/UserMessageReviewCommentCard.tsx
 +++ b/apps/web/src/components/chat/UserMessageReviewCommentCard.tsx
-@@ -21,6 +21,9 @@ import {
+@@ -21,6 +21,10 @@ import {
    type ReviewCommentContext,
  } from "../../reviewCommentContext";
  import { TimelineRowCtx } from "./timelineRowContext";
 +import { MarkdownReviewCitationDetails } from "../files/MarkdownReviewCitationDetails";
 +import { isMarkdownReviewCitation, markdownReviewFilePath } from "../files/markdownReviewCitation";
 +import { useRightPanelStore } from "~/rightPanelStore";
++import { requestMarkdownReviewReveal } from "../files/markdownReviewReveal";
 
  const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
 
-@@ -33,6 +36,12 @@ export default function UserMessageReviewCommentCard({
+@@ -33,6 +37,18 @@ export default function UserMessageReviewCommentCard({
    const renderedAppearance = useRenderedAppearance();
    const diffThemeName = useDiffThemeName(renderedAppearance);
    const ctx = use(TimelineRowCtx);
@@ -49,25 +55,32 @@ index 0bdd83cc..023ca3ba 100644
 +    const path = markdownReviewFilePath(comment.sectionId, comment.filePath);
 +    const thread = ctx.threadRef;
 +    return <MarkdownReviewCitationDetails filePath={path} quote={comment.diff} text={comment.text}
-+      {...(thread ? { onOpenFile: () => useRightPanelStore.getState().openFile(thread, path) } : {})} />;
++      {...(thread ? {
++        onOpenFile: () => useRightPanelStore.getState().openFile(thread, path),
++        onRevealQuote: () => {
++          requestMarkdownReviewReveal(thread, path, ctx.workspaceRoot ?? "", comment.diff);
++          useRightPanelStore.getState().openFile(thread, path);
++        },
++      } : {})} />;
 +  }
    const patch = buildReviewCommentRenderablePatch(comment);
    const renderablePatch = getRenderablePatch(patch, `review-comment:${comment.id}`, undefined, m);
 
 diff --git a/apps/web/src/components/composerContextActions.ts b/apps/web/src/components/composerContextActions.ts
-index 7725fac2..9d406061 100644
+index 7725fac2..86fb8bb3 100644
 --- a/apps/web/src/components/composerContextActions.ts
 +++ b/apps/web/src/components/composerContextActions.ts
-@@ -10,6 +10,7 @@ export interface ComposerContextActions {
+@@ -10,6 +10,8 @@ export interface ComposerContextActions {
    openFile: (fileId: string) => void;
    retryFileUpload?: (fileId: string) => void;
    openMention: (path: string) => void;
++  revealMarkdownReviewQuote?: (path: string, quote: string) => void;
 +  editMarkdownReviewCitation?: (id: string, expected: string, text: string) => boolean;
    openPullRequest: (event: MouseEvent<HTMLElement>, url: string) => void;
  }
 
 diff --git a/apps/web/src/components/composerContextPresentation.tsx b/apps/web/src/components/composerContextPresentation.tsx
-index 4839ef87..9308c132 100644
+index 4839ef87..aac5c2ec 100644
 --- a/apps/web/src/components/composerContextPresentation.tsx
 +++ b/apps/web/src/components/composerContextPresentation.tsx
 @@ -2,6 +2,15 @@ import ChatMarkdown from "./ChatMarkdown";
@@ -107,7 +120,7 @@ index 4839ef87..9308c132 100644
    return (
      <ContextChip
        icon={props.isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
-@@ -360,6 +372,50 @@ function ReviewCommentContextChip(props: {
+@@ -360,6 +372,56 @@ function ReviewCommentContextChip(props: {
    );
  }
 
@@ -129,7 +142,7 @@ index 4839ef87..9308c132 100644
 +          <Button type="button" size="icon-tiny" variant="ghost" aria-label="Edit draft review comment"
 +            onPointerDown={(event) => event.preventDefault()}
 +            onClick={() => setView("edit")}>
-+            <PencilIcon />
++            <PencilIcon className="text-(--context-chip-review-comment)" />
 +          </Button>
 +        )}
 +      </span>
@@ -141,6 +154,12 @@ index 4839ef87..9308c132 100644
 +          quote={comment.diff}
 +          text={comment.text}
 +          onOpenFile={() => actions.openMention(markdownReviewFilePath(comment.sectionId, comment.filePath))}
++          {...(view === "read" && actions.revealMarkdownReviewQuote ? {
++            onRevealQuote: () => {
++              actions.revealMarkdownReviewQuote?.(markdownReviewFilePath(comment.sectionId, comment.filePath), comment.diff);
++              setView(null);
++            },
++          } : {})}
 +          {...(view === "edit" && edit ? {
 +            onSave: (text) => {
 +              if (!edit(comment.id, comment.text, text)) return false;
@@ -158,6 +177,60 @@ index 4839ef87..9308c132 100644
  function previewAnnotationTooltip(
    annotation: PreviewAnnotationPayload,
    resolve: MessageResolver,
+diff --git a/apps/web/src/components/files/ChunkedMarkdown.tsx b/apps/web/src/components/files/ChunkedMarkdown.tsx
+index 6bd7f71b..a33a9b53 100644
+--- a/apps/web/src/components/files/ChunkedMarkdown.tsx
++++ b/apps/web/src/components/files/ChunkedMarkdown.tsx
+@@ -2,7 +2,8 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
+ import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
+ import { LegendList, type LegendListRef } from "@legendapp/list/react";
+ import type { Nodes } from "hast";
+-import { useRef, type MouseEvent as ReactMouseEvent } from "react";
++import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
++import type { MarkdownReviewReveal } from "./markdownReviewReveal";
+
+ import {
+   githubHeadingSlug,
+@@ -251,6 +252,7 @@ export function ChunkedMarkdown(props: {
+   readonly footnotes?: MarkdownFootnotes | undefined;
+   /** Shows a spinner after the last chunk while more of the file streams in. */
+   readonly loading?: boolean;
++  readonly reviewReveal?: MarkdownReviewReveal | null | undefined;
+   readonly cwd: string;
+   readonly relativePath: string;
+   readonly threadRef: ScopedThreadRef;
+@@ -290,7 +292,6 @@ export function ChunkedMarkdown(props: {
+       <Spinner size="md" tone="muted" />
+     </div>
+   );
+-  if (awaitingSaved) return spinner;
+
+   // Mirrors what renderItem shows for the piece; links resolve as FileMarkdownPreview's do.
+   const linkBase: LinkBase = {
+@@ -325,6 +326,23 @@ export function ChunkedMarkdown(props: {
+     return text;
+   };
+
++  const scrolledReview = useRef<MarkdownReviewReveal | null>(null);
++  useEffect(() => {
++    const request = props.reviewReveal;
++    if (!request || request === scrolledReview.current || !listRef.current) return;
++    const quote = request.quote.replace(/\s+/gu, " ").trim();
++    if (!quote) return;
++    const matching = items.filter(({ index }) => {
++      const text = findText(index).replace(/\s+/gu, " ");
++      return text.includes(quote) || text.replaceAll("\0", " ").includes(quote);
++    });
++    if (matching.length !== 1) return;
++    scrolledReview.current = request;
++    void listRef.current.scrollToIndex({ index: matching[0]!.index, viewPosition: 0.5, animated: false });
++  }, [props.reviewReveal, chunks, awaitingSaved]);
++
++  if (awaitingSaved) return spinner;
++
+   const pieceFragments = (item: Extract<ChunkItem, { kind: "chunk" }>) => {
+     let fragments = fragmentsByPiece.get(item.chunk);
+     if (fragments) return fragments;
 diff --git a/apps/web/src/components/files/FileExplorerPane.tsx b/apps/web/src/components/files/FileExplorerPane.tsx
 index 813cd375..0a3c1501 100644
 --- a/apps/web/src/components/files/FileExplorerPane.tsx
@@ -188,7 +261,7 @@ index 813cd375..0a3c1501 100644
          "relative flex min-h-0 min-w-0 shrink-0 bg-background",
          resizable ? "border-l border-border/60" : "flex-1",
 diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/components/files/FilePreviewPanel.tsx
-index 01001d15..3055a755 100644
+index 01001d15..247348b7 100644
 --- a/apps/web/src/components/files/FilePreviewPanel.tsx
 +++ b/apps/web/src/components/files/FilePreviewPanel.tsx
 @@ -82,7 +82,8 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
@@ -201,11 +274,12 @@ index 01001d15..3055a755 100644
  import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
  import { ScrollArea } from "~/components/ui/scroll-area";
  import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-@@ -110,6 +111,13 @@ import { FileExplorerPane } from "./FileExplorerPane";
+@@ -110,6 +111,14 @@ import { FileExplorerPane } from "./FileExplorerPane";
  import { FileBreadcrumbs } from "./FileBreadcrumbs";
  import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
  import { ChunkedMarkdown } from "./ChunkedMarkdown";
 +import { MarkdownReview } from "./MarkdownReview";
++import { markdownReviewRevealKey, useMarkdownReviewReveal, type MarkdownReviewReveal } from "./markdownReviewReveal";
 +import {
 +  markdownReviewSectionPrefix,
 +  renderedReviewSelection,
@@ -215,7 +289,7 @@ index 01001d15..3055a755 100644
  import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
  import { splitMarkdown } from "@t3tools/shared/markdownChunks";
  import {
-@@ -1250,14 +1258,15 @@ function RenderedMarkdownSurface({
+@@ -1250,14 +1259,16 @@ function RenderedMarkdownSurface({
    cwd,
    relativePath,
    contents,
@@ -225,6 +299,7 @@ index 01001d15..3055a755 100644
    readOnly,
 +  canUseRegisteredWorkspace,
    onPendingChange,
++  reviewReveal,
  }: Omit<
    EditableFileSurfaceProps,
    | "resolvedTheme"
@@ -232,11 +307,12 @@ index 01001d15..3055a755 100644
    | "revealLine"
    | "revealRequestId"
    | "wordWrap"
-@@ -1266,30 +1275,126 @@ function RenderedMarkdownSurface({
+@@ -1266,30 +1277,129 @@ function RenderedMarkdownSurface({
  > & {
    threadRef: ScopedThreadRef;
    readOnly: boolean;
 +  canUseRegisteredWorkspace: boolean;
++  reviewReveal: MarkdownReviewReveal | null;
    workspaceMutationId: string | null;
  }) {
 -  const saveTarget = { environmentId, cwd, relativePath };
@@ -334,6 +410,7 @@ index 01001d15..3055a755 100644
 +    <MarkdownReview
 +      source={reviewSource}
 +      documentId={JSON.stringify([environmentId, absolutePath])}
++      reveal={reviewReveal}
 +      readOnly={!writable}
 +      onSave={saveReview}
 +      onRemoveCitation={(id) => removeReviewComment(composerDraftTarget, id)}
@@ -360,6 +437,7 @@ index 01001d15..3055a755 100644
 +      render={({ markdown, sourceOffset }) => (
 +        <ChunkedMarkdown
 +          {...splitMarkdown(markdown, undefined, { math, mathHtmlBlocks: true })}
++          reviewReveal={reviewReveal}
 +          cwd={cwd}
 +          relativePath={relativePath}
 +          threadRef={threadRef}
@@ -378,13 +456,27 @@ index 01001d15..3055a755 100644
      />
    );
  }
-@@ -2024,7 +2129,9 @@ function FilePreviewPanelContent({
+@@ -1470,6 +1580,12 @@ function FilePreviewPanelContent({
+     revealLine === null ||
+     (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
+   const markdownRenderable = isMarkdown && (file.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
++  const reviewReveal = useMarkdownReviewReveal(
++    relativePath && isMarkdown ? markdownReviewRevealKey(threadRef, relativePath, cwd) : null,
++  );
++  useEffect(() => {
++    if (reviewReveal) setRenderMarkdownPreferred(true);
++  }, [reviewReveal, setRenderMarkdownPreferred]);
+   const renderMarkdown = markdownRenderable && renderMarkdownPreferred && revealHandled;
+   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
+   const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
+@@ -2024,7 +2140,10 @@ function FilePreviewPanelContent({
                  cwd={cwd}
                  relativePath={relativePath}
                  threadRef={threadRef}
 +                composerDraftTarget={composerDraftTarget}
                  contents={file.data.contents}
 +                canUseRegisteredWorkspace={isHostFile && canWriteFiles && !file.data.truncated}
++                reviewReveal={reviewReveal}
                  // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
                  workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
                  readOnly={
