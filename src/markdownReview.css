@@ -23,11 +23,6 @@
   background-color: #f9edc7;
 }
 
-.t3-markdown-review [data-t3-review-mark="authored"] {
-  color: #134a65;
-  background-color: #e2f3f9;
-}
-
 .t3-markdown-review [data-t3-review-mark="comment"] {
   margin-inline-start: 0.25rem;
   padding-inline: 0.25rem;

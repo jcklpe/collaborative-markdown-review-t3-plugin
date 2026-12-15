@@ -260,7 +260,7 @@ export function previewMarkdown(source: string, marks: Mark[], entries: ReviewEn
       case "highlight":
         markdown += hiddenAnchors.has(mark.start) ? escapeReviewText(mark.text) : inlineMark("highlight", mark.text, target);
         break;
-      case "authored": markdown += inlineMark("authored", mark.text, undefined); break;
+      case "authored": markdown += escapeReviewText(mark.text); break;
       case "comment": if (marker) markdown += inlineMark("comment", `Comment ${marker.label}`, marker.target); break;
     }
     replacements.push({ start, end: markdown.length, sourceEnd: mark.end });

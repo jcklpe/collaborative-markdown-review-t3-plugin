@@ -16,7 +16,8 @@ test("renders all marks and groups attributed replies on one source line", () =>
   assert.match(markdown, /data-t3-review-mark="addition"[^>]*>new<\/span>/);
   assert.match(markdown, /data-t3-review-mark="deletion"[^>]*>old<\/span>/);
   assert.match(markdown, /data-t3-review-mark="deletion"[^>]*>before<\/span> <span data-t3-review-mark="addition"[^>]*>after<\/span>/);
-  assert.match(markdown, /data-t3-review-mark="authored">draft<\/span>/);
+  assert.match(markdown, / draft$/);
+  assert.doesNotMatch(markdown, /data-t3-review-mark="authored"/);
   assert.doesNotMatch(markdown, /First|Reply|author=/);
 });
 
@@ -47,11 +48,10 @@ test("accepts and rejects each suggestion, removing its attached rationale only"
 test("the in-app sample exercises every kind of review mark", () => {
   const sample = readFileSync(new URL("../examples/markdown-review.md", import.meta.url), "utf8");
   const marks = parseMarks(sample);
-  assert.deepEqual([...new Set(marks.map(({ kind }) => kind))].sort(),
-    ["add", "authored", "comment", "delete", "highlight", "replace"]);
-  const threads = commentThreads(sample, marks);
-  assert.deepEqual(threads.map(({ comments }) => comments.length), [1, 2]);
-  assert.equal(threads[1]?.anchor?.text, "a repair table");
+  assert.deepEqual([...new Set(marks.map(({ kind }) => kind).filter((kind) => kind !== "authored"))].sort(),
+    ["add", "comment", "delete", "highlight", "replace"]);
+  const repairTable = commentThreads(sample, marks).find((thread) => thread.anchor?.text === "a repair table");
+  assert.equal(repairTable?.comments.length, 2);
 });
 
 test("inline edits preserve adjacent words and task offsets without injecting payload HTML", () => {

@@ -25,7 +25,13 @@ import { MarkdownReviewSelection, reviewTarget } from "./MarkdownReviewSelection
 import { useReviewAuthor } from "./markdownReviewPreferences";
 import "./markdownReview.css";
 
-type Citation = { quote: string; text: string; startLine: number; endLine: number };
+type Citation = {
+  quote: string;
+  text: string;
+  startLine: number;
+  endLine: number;
+  savedToFile: boolean;
+};
 type ReviewAction = "accept" | "reject" | "resolve";
 type ReviewChange = {
   offset: number;
@@ -115,12 +121,6 @@ export function MarkdownReview({
     if (offset === undefined || !openEntries.some((entry) => entry.offset === offset)) return false;
     focusReview(offset);
     return true;
-  }
-
-  function cite(quote: string, text: string, offset: number | undefined, end: number | undefined) {
-    const startLine = offset === undefined ? 0 : lineAt(source, offset);
-    const endLine = end === undefined ? startLine : lineAt(source, end);
-    onCite({ quote, text, startLine, endLine });
   }
 
   function localDiscussion(
@@ -229,7 +229,15 @@ export function MarkdownReview({
     if (entry?.suggestion?.replacement !== undefined)
       context.unshift(`Proposed replacement: ${entry.suggestion.replacement}`);
     context.push(`${authorName || "Your comment"}: ${text}`);
-    cite(quote, context.join("\n"), start, end === undefined ? undefined : end - 1);
+    const startLine = start === undefined ? 0 : lineAt(source, start);
+    const endLine = end === undefined ? startLine : lineAt(source, end - 1);
+    onCite({
+      quote,
+      text: context.join("\n"),
+      startLine,
+      endLine,
+      savedToFile: next !== undefined,
+    });
     if (focusOffset !== undefined) focusReview(focusOffset);
     return undefined;
   }
