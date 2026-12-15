@@ -14,17 +14,21 @@ const previousReviewCheckpointRequest =
 export const reviewCheckpointRequest =
   "Git review checkpoint: Before editing, check repository rules and verify the posted comment and its anchor are in the tracked Markdown file. If the file diff belongs to this review, record it in a local, file-only commit with a subject that describes the comment, even if there is no suggestion to decide. Use git commit --only with the quoted repository-relative path. Report the SHA or why you skipped it.";
 
-export const reviewDecisionCheckpointRequest =
+const previousDecisionCheckpointRequest =
   "Git review checkpoint: The reviewer already applied this decision. The citation includes the CriticMarkup from before the decision. Check repository rules and whether that revision is already in Git. If you can safely preserve the annotated revision in a local, file-scoped commit, do so without changing the current working file or including unrelated edits. If you cannot do this safely, report why.";
+
+export const reviewDecisionCheckpointRequest =
+  "Git review checkpoint: The review actions in this message already changed the Markdown file. Check repository rules and verify the actual file diff against the cited markup. Record each verified removal, restoration, or applied suggestion in a local, file-only commit when its revision can be recovered exactly. Preserve any missing pre-decision annotation revision only if exact. Leave the current working file and unrelated changes intact. Report the commit SHAs or why you skipped them.";
 
 const legacyReviewCheckpointRequest =
   "Review checkpoint request: Before acting on these comments, follow the repository’s commit rules and use the commit-work skill if available. Verify the cited markup and comment are still on disk. If the file is tracked and the changes in it belong to this review, checkpoint just the annotated file in a local, path-scoped Git commit. Preserve unrelated staged work. Make at most one checkpoint per file in this message. Report the SHA, or why no checkpoint was made.";
 
 const separator = "\n\n";
-const guidanceList = [reviewAuthorGuidance, reviewCheckpointRequest, reviewDecisionCheckpointRequest, previousReviewCheckpointRequest, legacyReviewCheckpointRequest];
+const guidanceList = [reviewAuthorGuidance, reviewCheckpointRequest, reviewDecisionCheckpointRequest, previousReviewCheckpointRequest, previousDecisionCheckpointRequest, legacyReviewCheckpointRequest];
 export const suggestedChangeCitationAuthor = "Suggested change";
 const decisionAuthor = "Review decision";
 const decisionMarkupHeading = "\n\nCriticMarkup before the decision:\n";
+const restoredMarkupHeading = "\n\nCriticMarkup restored:\n";
 
 export function reviewCitationPresentation(comments: ReviewComment[], quote: string): {
   metadata: ReviewComment[];
@@ -42,15 +46,38 @@ export function reviewCitationPresentation(comments: ReviewComment[], quote: str
     if (diff) return { metadata: [first], replies: rest, diff };
   }
   if (first.author === decisionAuthor) {
-    const markupIndex = first.text.indexOf(decisionMarkupHeading);
-    const decision = /^(Accepted suggestion|Rejected suggestion|Resolved discussion)\./.exec(first.text)?.[1];
+    const decision = /^(Accepted suggestion|Rejected suggestion|Resolved discussion|Reopened discussion)\./.exec(first.text)?.[1];
+    const heading = decision === "Reopened discussion" ? restoredMarkupHeading : decisionMarkupHeading;
+    const markupIndex = first.text.indexOf(heading);
     if (decision && markupIndex >= 0) {
-      const mark = parseMarks(first.text.slice(markupIndex + decisionMarkupHeading.length))[0];
+      const mark = parseMarks(first.text.slice(markupIndex + heading.length))[0];
       const diff = reviewDiffForMark(mark);
       return { metadata: [first], replies: rest, decision, ...(diff ? { diff } : {}) };
     }
   }
   return { metadata: [], replies: comments };
+}
+
+export function archivedReviewCommentMarkup(discussion: LocalDiscussion, decisions: readonly string[]): string | undefined {
+  if (discussion.fileMarkup) return discussion.fileMarkup;
+  const candidates = new Set<string>();
+  for (const body of decisions) {
+    const { metadata, decision, replies } = reviewCitationPresentation(splitReviewCitation(body).comments, "");
+    if (decision !== "Resolved discussion" || !sameArchivedReplies(replies, discussion.comments)) continue;
+    const raw = metadata[0]!.text;
+    const markup = raw.slice(raw.indexOf(decisionMarkupHeading) + decisionMarkupHeading.length);
+    const first = parseMarks(markup)[0];
+    if (first?.kind === "highlight" && first.text === discussion.quote) candidates.add(markup);
+  }
+  return candidates.size === 1 ? candidates.values().next().value : undefined;
+}
+
+function sameArchivedReplies(replies: readonly ReviewComment[], saved: readonly ReviewComment[]): boolean {
+  return replies.length === saved.length && replies.every((reply, index) => {
+    const previous = saved[index];
+    return previous && reply.text === previous.text && reply.date === previous.date &&
+      (reply.author ?? "You") === (previous.author ?? "You");
+  });
 }
 
 export function archivedReviewProposal(
@@ -62,12 +89,7 @@ export function archivedReviewProposal(
   for (const body of decisions) {
     const { diff, decision, replies } = reviewCitationPresentation(splitReviewCitation(body).comments, "");
     if (!diff || (decision !== "Accepted suggestion" && decision !== "Rejected suggestion")) continue;
-    if ((diff.before || diff.after) !== discussion.quote || replies.length !== discussion.comments.length) continue;
-    if (!replies.every((reply, index) => {
-      const saved = discussion.comments[index];
-      return saved && reply.text === saved.text && reply.date === saved.date &&
-        (reply.author ?? "You") === (saved.author ?? "You");
-    })) continue;
+    if ((diff.before || diff.after) !== discussion.quote || !sameArchivedReplies(replies, discussion.comments)) continue;
     const proposal = { ...diff, outcome: decision === "Accepted suggestion" ? "accepted" as const : "rejected" as const };
     candidates.set(JSON.stringify(proposal), proposal);
   }
@@ -156,7 +178,7 @@ export function markdownReviewFilePath(sectionId: string, filePath: string): str
 }
 
 export function markdownReviewLabel(sectionTitle: string, rangeLabel: string): string {
-  if (/^(Comment(?: \d+)?|Accepted suggestion|Rejected suggestion|Resolved discussion)$/.test(sectionTitle))
+  if (/^(Comment(?: \d+)?|Accepted suggestion|Rejected suggestion|Resolved discussion|Reopened discussion)$/.test(sectionTitle))
     return sectionTitle;
   return rangeLabel === renderedReviewSelection ? "Comment" : rangeLabel;
 }

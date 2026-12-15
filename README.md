@@ -20,9 +20,9 @@ https://github.com/user-attachments/assets/337083b6-bae9-4fe2-a6d7-0f386d8239c3
 Set your signature under **Settings → General → Collaborative Markdown Review**. T3 writes comments as [CriticMarkup](https://github.com/CriticMarkup/CriticMarkup-toolkit#the-basic-syntax) when it can mark the passage without changing the Markdown around it. Line breaks in replies are encoded inside the inline mark. Image comments, ambiguous quotes, and read-only files use local T3 storage.
 
 ## Review history
-The **Resolved** tab keeps completed suggestions with their original diff and lets you reopen their discussions. This history belongs to the T3 profile and file path on this device. A sent citation is a separate snapshot in chat.
+Click a discussion title to jump to its passage. The **Resolved** tab marks passages that can no longer be found and still lets you reopen their discussions. Reopening restores the original CriticMarkup when the file is writable and the passage still matches. Image comments and discussions without a matching passage stay in this T3 profile. A sent citation is a separate snapshot in chat.
 
-**Git tracked changes** asks the agent for a local, file-scoped checkpoint when you send a file-backed comment. Several attachments for the same file can share a checkpoint. Accepting or rejecting a suggestion attaches its prior markup and the decision, so you can send the citation after deciding. The agent reports the commit SHA or explains why it skipped the checkpoint. The toggle works independently of the **Resolved** tab.
+With **Git tracked changes** enabled, posting, resolving, or reopening a file-backed discussion adds a citation describing the change. Sending that citation asks the agent to record the change in a local, file-scoped commit. A resolve followed by a reopen can leave no working-tree diff if both happen before a checkpoint. The agent reports the commit SHA or explains why it skipped the checkpoint. The toggle works independently of the **Resolved** tab.
 
 ## Add the Collaborative Markdown Review plugin to your T3 frontend
 Open your custom frontend repository and copy this prompt into your agent:

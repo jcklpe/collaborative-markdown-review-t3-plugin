@@ -38,10 +38,10 @@ function normalizedText(value: string): { text: string; positions: number[] } {
   return { text, positions };
 }
 
-function locate(text: string, quote: string, anchor?: SourceAnchor) {
+function locate(text: string, quote: string, anchor?: SourceAnchor, matchContext = false) {
   const start = text.indexOf(quote);
   if (start < 0) return undefined;
-  if (text.indexOf(quote, start + 1) < 0) return start;
+  if (!matchContext && text.indexOf(quote, start + 1) < 0) return start;
   if (anchor?.kind !== "rendered") return undefined;
 
   const before = normalizedText(anchor.before).text;
@@ -53,9 +53,16 @@ function locate(text: string, quote: string, anchor?: SourceAnchor) {
     : undefined;
 }
 
+export function renderedReviewLocation(text: string, quote: string, anchor?: SourceAnchor, matchContext = false): "linked" | "missing" | "ambiguous" {
+  const content = normalizedText(text.replaceAll("\0", " ")).text;
+  const passage = normalizedText(quote).text.trim();
+  if (!passage || !content.includes(passage)) return "missing";
+  return locate(content, passage, anchor, matchContext) === undefined ? "ambiguous" : "linked";
+}
+
 export function renderedReviewRanges(
   root: HTMLElement,
-  entries: readonly { offset: number; quote: string; target?: SourceAnchor }[],
+  entries: readonly { offset: number; quote: string; target?: SourceAnchor; matchContext?: boolean }[],
 ): Map<number, Range> {
   const document = root.ownerDocument;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -74,7 +81,7 @@ export function renderedReviewRanges(
     if (entry.target?.kind === "image") continue;
     const quote = normalizedText(entry.quote).text.trim();
     if (!quote) continue;
-    const offset = locate(raw.text, quote, entry.target);
+    const offset = locate(raw.text, quote, entry.target, entry.matchContext);
     if (offset === undefined) continue;
     const start = raw.positions[offset]!;
     const end = raw.positions[offset + quote.length - 1]! + 1;

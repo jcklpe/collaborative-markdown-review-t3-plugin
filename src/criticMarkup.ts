@@ -118,6 +118,7 @@ export type LocalDiscussion = {
   target?: SourceAnchor;
   comments: ReadonlyArray<ReviewComment & { id: string }>;
   resolved: boolean;
+  fileMarkup?: string;
   proposal?: ReviewDiff & { outcome: "accepted" | "rejected" };
   hidden?: boolean;
 };
@@ -181,6 +182,23 @@ function locateAnchor(source: string, anchor: SourceAnchor): number | undefined 
   const match = source.indexOf(context);
   if (match >= 0 && source.indexOf(context, match + 1) < 0) return match + anchor.before.length;
   return undefined;
+}
+
+export function restoreCommentThread(
+  source: string,
+  marks: Mark[],
+  thread: LocalDiscussion,
+  markup: string,
+): { source: string; offset: number } | undefined {
+  const [entry, ...other] = reviewEntries(markup, parseMarks(markup));
+  if (!entry || other.length || entry.offset !== 0 || entry.anchor?.kind !== "highlight" ||
+      entry.anchor.text !== thread.quote || entry.comments.at(-1)?.end !== markup.length) return undefined;
+  const offset = uniquePassage(source, thread.quote, marks);
+  if (offset === undefined || (thread.target?.kind === "text" && locateAnchor(source, thread.target) !== offset)) return undefined;
+  return {
+    source: source.slice(0, offset) + markup + source.slice(offset + thread.quote.length),
+    offset,
+  };
 }
 
 export function withLocalDiscussions(

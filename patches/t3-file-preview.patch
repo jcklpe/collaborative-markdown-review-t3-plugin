@@ -178,20 +178,43 @@ index 4839ef87..aac5c2ec 100644
    annotation: PreviewAnnotationPayload,
    resolve: MessageResolver,
 diff --git a/apps/web/src/components/files/ChunkedMarkdown.tsx b/apps/web/src/components/files/ChunkedMarkdown.tsx
-index 6bd7f71b..a33a9b53 100644
+index 6bd7f71b..11cf2a51 100644
 --- a/apps/web/src/components/files/ChunkedMarkdown.tsx
 +++ b/apps/web/src/components/files/ChunkedMarkdown.tsx
-@@ -2,7 +2,8 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
+@@ -2,7 +2,9 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
  import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
  import { LegendList, type LegendListRef } from "@legendapp/list/react";
  import type { Nodes } from "hast";
 -import { useRef, type MouseEvent as ReactMouseEvent } from "react";
 +import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
 +import type { MarkdownReviewReveal } from "./markdownReviewReveal";
++import { renderedReviewLocation } from "./markdownReviewRenderedSelection";
 
  import {
    githubHeadingSlug,
-@@ -251,6 +252,7 @@ export function ChunkedMarkdown(props: {
+@@ -100,6 +102,7 @@ export function renderedMarkdownText(
+   math: boolean,
+   base: LinkBase,
+   extensions = NO_EXTENSIONS,
++  reviewImages?: string[],
+ ): string {
+   const root = wordsHast(markdown, {
+     math,
+@@ -147,6 +150,13 @@ export function renderedMarkdownText(
+     if (node.type !== "element" && node.type !== "root") return;
+     const tag = node.type === "element" ? node.tagName : "";
+     if (tag === "svg") return;
++    if (reviewImages && node.type === "element") {
++      if (node.properties.dataT3ReviewMark === "comment") return;
++      if (tag === "img" && !chips.has(node)) {
++        reviewImages.push(String(node.properties.alt ?? "").trim() || "Image");
++        return;
++      }
++    }
+     // Text only screen readers get, such as the footnotes heading, is not shown, so find skips it.
+     const className = node.type === "element" ? node.properties.className : undefined;
+     if (Array.isArray(className) && className.includes("sr-only")) {
+@@ -251,6 +261,7 @@ export function ChunkedMarkdown(props: {
    readonly footnotes?: MarkdownFootnotes | undefined;
    /** Shows a spinner after the last chunk while more of the file streams in. */
    readonly loading?: boolean;
@@ -199,7 +222,7 @@ index 6bd7f71b..a33a9b53 100644
    readonly cwd: string;
    readonly relativePath: string;
    readonly threadRef: ScopedThreadRef;
-@@ -290,7 +292,6 @@ export function ChunkedMarkdown(props: {
+@@ -290,7 +301,6 @@ export function ChunkedMarkdown(props: {
        <Spinner size="md" tone="muted" />
      </div>
    );
@@ -207,7 +230,7 @@ index 6bd7f71b..a33a9b53 100644
 
    // Mirrors what renderItem shows for the piece; links resolve as FileMarkdownPreview's do.
    const linkBase: LinkBase = {
-@@ -325,6 +326,23 @@ export function ChunkedMarkdown(props: {
+@@ -325,6 +335,29 @@ export function ChunkedMarkdown(props: {
      return text;
    };
 
@@ -215,11 +238,17 @@ index 6bd7f71b..a33a9b53 100644
 +  useEffect(() => {
 +    const request = props.reviewReveal;
 +    if (!request || request === scrolledReview.current || !listRef.current) return;
-+    const quote = request.quote.replace(/\s+/gu, " ").trim();
-+    if (!quote) return;
-+    const matching = items.filter(({ index }) => {
-+      const text = findText(index).replace(/\s+/gu, " ");
-+      return text.includes(quote) || text.replaceAll("\0", " ").includes(quote);
++    const matching = items.filter((item) => {
++      if (item.kind === "chunk" && request.offset !== undefined) {
++        return item.chunk.text.includes(`data-t3-review-target="${request.offset}"`);
++      }
++      if (request.target?.kind === "image") {
++        if (item.kind !== "chunk") return false;
++        const images: string[] = [];
++        renderedMarkdownText(item.chunk.text, math, linkBase, NO_EXTENSIONS, images);
++        return images.includes(request.target.text);
++      }
++      return renderedReviewLocation(findText(item.index), request.quote, request.target, request.matchContext) === "linked";
 +    });
 +    if (matching.length !== 1) return;
 +    scrolledReview.current = request;
@@ -261,18 +290,21 @@ index 813cd375..0a3c1501 100644
          "relative flex min-h-0 min-w-0 shrink-0 bg-background",
          resizable ? "border-l border-border/60" : "flex-1",
 diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/components/files/FilePreviewPanel.tsx
-index 01001d15..eb90726a 100644
+index 01001d15..7bbdd7b5 100644
 --- a/apps/web/src/components/files/FilePreviewPanel.tsx
 +++ b/apps/web/src/components/files/FilePreviewPanel.tsx
-@@ -58,6 +58,7 @@ import {
+@@ -56,8 +56,10 @@ import {
+   lazy,
+   Suspense,
    useContext,
++  useCallback,
    useEffect,
    useEffectEvent,
 +  useMemo,
    useRef,
    useState,
    type ComponentProps,
-@@ -82,7 +83,8 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
+@@ -82,7 +84,8 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
  import { cn } from "~/lib/utils";
  import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
  import type { ChatFileAttachment } from "~/types";
@@ -282,10 +314,13 @@ index 01001d15..eb90726a 100644
  import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
  import { ScrollArea } from "~/components/ui/scroll-area";
  import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-@@ -110,6 +112,14 @@ import { FileExplorerPane } from "./FileExplorerPane";
+@@ -109,7 +112,16 @@ import FileBrowserPanel from "./FileBrowserPanel";
+ import { FileExplorerPane } from "./FileExplorerPane";
  import { FileBreadcrumbs } from "./FileBreadcrumbs";
  import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
- import { ChunkedMarkdown } from "./ChunkedMarkdown";
+-import { ChunkedMarkdown } from "./ChunkedMarkdown";
++import { ChunkedMarkdown, renderedMarkdownText } from "./ChunkedMarkdown";
++import { fileMarkdownBaseDir } from "./FileMarkdownPreview";
 +import { MarkdownReview } from "./MarkdownReview";
 +import { markdownReviewRevealKey, requestMarkdownReviewReveal, useMarkdownReviewReveal, type MarkdownReviewReveal } from "./markdownReviewReveal";
 +import {
@@ -297,7 +332,7 @@ index 01001d15..eb90726a 100644
  import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
  import { splitMarkdown } from "@t3tools/shared/markdownChunks";
  import {
-@@ -1250,14 +1260,16 @@ function RenderedMarkdownSurface({
+@@ -1250,14 +1262,16 @@ function RenderedMarkdownSurface({
    cwd,
    relativePath,
    contents,
@@ -315,7 +350,7 @@ index 01001d15..eb90726a 100644
    | "revealLine"
    | "revealRequestId"
    | "wordWrap"
-@@ -1266,30 +1278,144 @@ function RenderedMarkdownSurface({
+@@ -1266,30 +1280,150 @@ function RenderedMarkdownSurface({
  > & {
    threadRef: ScopedThreadRef;
    readOnly: boolean;
@@ -386,6 +421,11 @@ index 01001d15..eb90726a 100644
 -        setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
 -        changeFileSaveSession(saveTarget, nextContents);
 -      };
++  const getRenderedPassages = useCallback((markdown: string) => {
++    const images: string[] = [];
++    const base = { cwd, dir: fileMarkdownBaseDir(cwd, relativePath) };
++    return { text: renderedMarkdownText(markdown, math, base, undefined, images), images };
++  }, [cwd, relativePath, math]);
 +  const messages = useQuietThreadProjection(threadRef)?.projection.messages;
 +  const draftComments = useComposerDraftStore(
 +    (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
@@ -432,7 +472,8 @@ index 01001d15..eb90726a 100644
 +      source={reviewSource}
 +      documentId={JSON.stringify([environmentId, absolutePath])}
 +      reveal={reviewReveal}
-+      onRevealQuote={(quote) => requestMarkdownReviewReveal(threadRef, absolutePath, cwd, quote)}
++      onRevealQuote={(quote, target) => requestMarkdownReviewReveal(threadRef, absolutePath, cwd, quote, target)}
++      getRenderedPassages={getRenderedPassages}
 +      readOnly={!writable}
 +      decisionCitations={decisionCitations}
 +      onSave={saveReview}
@@ -479,7 +520,7 @@ index 01001d15..eb90726a 100644
      />
    );
  }
-@@ -1470,6 +1596,12 @@ function FilePreviewPanelContent({
+@@ -1470,6 +1604,12 @@ function FilePreviewPanelContent({
      revealLine === null ||
      (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
    const markdownRenderable = isMarkdown && (file.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
@@ -492,7 +533,7 @@ index 01001d15..eb90726a 100644
    const renderMarkdown = markdownRenderable && renderMarkdownPreferred && revealHandled;
    const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
    const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
-@@ -2024,7 +2156,10 @@ function FilePreviewPanelContent({
+@@ -2024,7 +2164,10 @@ function FilePreviewPanelContent({
                  cwd={cwd}
                  relativePath={relativePath}
                  threadRef={threadRef}

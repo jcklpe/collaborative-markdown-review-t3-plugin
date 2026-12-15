@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { appendReviewComment, commentMarkup, commentThreads, discussionComments, isResolvedDiscussion, parseMarks, previewMarkdown, resolveCommentThread, resolveSuggestion, reviewEntries, sourceAnchor, uniquePassage, withLocalDiscussions } from "./criticMarkup.ts";
+import { appendReviewComment, commentMarkup, commentThreads, discussionComments, isResolvedDiscussion, parseMarks, previewMarkdown, resolveCommentThread, resolveSuggestion, restoreCommentThread, reviewEntries, sourceAnchor, uniquePassage, withLocalDiscussions } from "./criticMarkup.ts";
 
 test("renders all marks and groups attributed replies on one source line", () => {
   const source = 'A {==span==}{author="Aslan">>First<<} {author="Agent">>Reply<<}\n{>>Other<<}\n{++new++} {--old--} {~~before~>after~~} {=+draft+=}';
@@ -135,6 +135,22 @@ test("resolving a standalone thread removes its markup and preserves the passage
   const entries = reviewEntries(source, parseMarks(source));
   assert.equal(resolveCommentThread(source, entries[0]!), "Use the repair table. Leave {++this proposal++} and {==this highlight==} alone.");
   assert.equal(resolveCommentThread(source, entries[1]!), undefined);
+});
+
+test("reopening restores the exact file markup only when the original passage can be located safely", () => {
+  const markup = '{==the table==}{author="Reviewer" date="2026-12-15">>Where is it?<<} {>>By the door.<<}';
+  const source = "Use the table.";
+  const discussion = {
+    id: "resolved", quote: "the table", target: sourceAnchor(source, 4, 13, "text"),
+    comments: [], resolved: true,
+  };
+  const moved = "Welcome.\n\n" + source;
+  assert.deepEqual(restoreCommentThread(moved, [], discussion, markup), {
+    offset: moved.indexOf(discussion.quote), source: "Welcome.\n\nUse " + markup + ".",
+  });
+  assert.equal(restoreCommentThread("Use the desk.", [], discussion, markup), undefined);
+  assert.equal(restoreCommentThread(source + "\n\nMove the table.", [], discussion, markup), undefined);
+  assert.equal(restoreCommentThread(source, [], discussion, markup + " other text"), undefined);
 });
 
 test("a locally resolved source thread leaves plain text and renumbers active comments", () => {

@@ -1,8 +1,10 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useSyncExternalStore } from "react";
+import type { SourceAnchor } from "./criticMarkup";
 
-export type MarkdownReviewReveal = { key: string; quote: string };
+export type MarkdownReviewTarget = { target?: SourceAnchor; offset?: number; matchContext?: boolean };
+export type MarkdownReviewReveal = MarkdownReviewTarget & { key: string; quote: string };
 
 let pending: MarkdownReviewReveal | null = null;
 const subscribers = new Set<() => void>();
@@ -16,8 +18,8 @@ export function markdownReviewRevealKey(thread: ScopedThreadRef, path: string, c
   return JSON.stringify([thread.environmentId, thread.threadId, resolvePathLinkTarget(path, cwd)]);
 }
 
-export function requestMarkdownReviewReveal(thread: ScopedThreadRef, path: string, cwd: string, quote: string) {
-  pending = { key: markdownReviewRevealKey(thread, path, cwd), quote };
+export function requestMarkdownReviewReveal(thread: ScopedThreadRef, path: string, cwd: string, quote: string, target?: MarkdownReviewTarget) {
+  pending = { key: markdownReviewRevealKey(thread, path, cwd), quote, ...target };
   const request = pending;
   for (const listener of subscribers) listener();
   window.setTimeout(() => finishMarkdownReviewReveal(request), 8_000);

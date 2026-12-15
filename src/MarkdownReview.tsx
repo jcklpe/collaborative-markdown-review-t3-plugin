@@ -14,6 +14,7 @@ import {
   previewMarkdown,
   resolveCommentThread,
   resolveSuggestion,
+  restoreCommentThread,
   reviewDiffForMark,
   reviewEntries,
   sourceAnchor,
@@ -27,9 +28,9 @@ import { FileExplorerPane } from "./FileExplorerPane";
 import { MarkdownReviewSelection, reviewTarget } from "./MarkdownReviewSelection";
 import { MarkdownReviewIcon } from "./MarkdownReviewIcon";
 import { ReviewInlineDiff, ReviewMessage, ReviewQuote, ReviewTimestamp } from "./MarkdownReviewMessage";
-import { archivedReviewProposal, formatReviewCitation, suggestedChangeCitationAuthor } from "./markdownReviewCitation";
-import { renderedReviewImage, renderedReviewRanges } from "./markdownReviewRenderedSelection";
-import { finishMarkdownReviewReveal, type MarkdownReviewReveal } from "./markdownReviewReveal";
+import { archivedReviewCommentMarkup, archivedReviewProposal, formatReviewCitation, suggestedChangeCitationAuthor } from "./markdownReviewCitation";
+import { renderedReviewImage, renderedReviewLocation, renderedReviewRanges } from "./markdownReviewRenderedSelection";
+import { finishMarkdownReviewReveal, type MarkdownReviewReveal, type MarkdownReviewTarget } from "./markdownReviewReveal";
 import { useReviewAuthor, useReviewGitCheckpoints } from "./markdownReviewPreferences";
 import "./markdownReview.css";
 
@@ -70,6 +71,7 @@ const localDiscussionSchema = Schema.Struct({
     }),
   ),
   resolved: Schema.Boolean,
+  fileMarkup: Schema.optionalKey(Schema.String),
   proposal: Schema.optionalKey(Schema.Struct({
     before: Schema.String,
     after: Schema.String,
@@ -81,6 +83,25 @@ const historySchema = Schema.Array(localDiscussionSchema);
 const sameDiscussion = Schema.toEquivalence(Schema.UndefinedOr(localDiscussionSchema));
 const emptyHistory: readonly LocalDiscussion[] = [];
 
+function scrollReviewRange(range: Range): boolean {
+  const target = range.startContainer.parentElement;
+  const view = target?.ownerDocument.defaultView;
+  if (!target || !view || !range.getClientRects().length) return false;
+  const rect = range.getBoundingClientRect();
+  let scroller = target.parentElement;
+  while (scroller && (
+    scroller.scrollHeight <= scroller.clientHeight ||
+    !/^(auto|scroll)$/.test(view.getComputedStyle(scroller).overflowY)
+  )) scroller = scroller.parentElement;
+  if (scroller) {
+    const bounds = scroller.getBoundingClientRect();
+    scroller.scrollBy({ top: rect.top - bounds.top - (bounds.height - rect.height) / 2 });
+  } else {
+    target.scrollIntoView({ block: "center" });
+  }
+  return true;
+}
+
 export function MarkdownReview({
   source,
   documentId,
@@ -91,6 +112,7 @@ export function MarkdownReview({
   reveal,
   onRevealQuote,
   decisionCitations = [],
+  getRenderedPassages,
   render,
 }: {
   source: string;
@@ -100,8 +122,9 @@ export function MarkdownReview({
   onCite: (citation: Citation) => string | void;
   onRemoveCitation?: (id: string) => void;
   reveal?: MarkdownReviewReveal | null;
-  onRevealQuote?: (quote: string) => void;
+  onRevealQuote?: (quote: string, target?: MarkdownReviewTarget) => void;
   decisionCitations?: readonly string[];
+  getRenderedPassages?: (markdown: string) => { text: string; images: readonly string[] };
   render: (preview: ReturnType<typeof previewMarkdown>) => ReactNode;
 }) {
   const [showReviewPane, setShowReviewPane] = useState(false);
@@ -131,6 +154,10 @@ export function MarkdownReview({
   const archivedEntries = review.entries.filter(
     (entry) => isResolvedDiscussion(entry) && !entry.local?.hidden,
   );
+  const renderedPassages = useMemo(
+    () => history.length ? getRenderedPassages?.(preview.markdown) : undefined,
+    [history.length, preview.markdown, getRenderedPassages],
+  );
   const renderedRanges = useRef(new Map<number, Range>());
 
   useLayoutEffect(() => {
@@ -139,7 +166,13 @@ export function MarkdownReview({
     if (!surface || !view?.Highlight || !registry) return;
     const entries = review.entries.flatMap((entry) =>
       entry.offset < 0 && entry.local && !isResolvedDiscussion(entry)
-        ? [{ offset: entry.offset, quote: entry.local.quote, ...(entry.local.target ? { target: entry.local.target } : {}) }]
+        ? [{
+            offset: entry.offset,
+            quote: entry.local.quote,
+            ...(entry.local.target ? { target: entry.local.target } : {}),
+            matchContext: renderedPassages !== undefined &&
+              renderedReviewLocation(renderedPassages.text, entry.local.quote) === "ambiguous",
+          }]
         : [],
     );
     if (!entries.length) return;
@@ -172,7 +205,7 @@ export function MarkdownReview({
       renderedRanges.current.clear();
       if (!highlight.size && registry.get(name) === highlight) registry.delete(name);
     };
-  }, [surface, review.entries]);
+  }, [surface, review.entries, renderedPassages]);
 
 
   useEffect(() => {
@@ -183,29 +216,18 @@ export function MarkdownReview({
     let timer: number | undefined;
     let flash: Highlight | undefined;
     const scrollToQuote = () => {
-      if (flash) return;
-      const range = renderedReviewRanges(surface, [{ offset: 0, quote: reveal.quote }]).get(0);
-      const target = range?.startContainer.parentElement;
-      if (!range || !target || !range.getClientRects().length) return;
-
-      const rect = range.getBoundingClientRect();
-      let scroller = target.parentElement;
-      while (scroller && (
-        scroller.scrollHeight <= scroller.clientHeight ||
-        !/^(auto|scroll)$/.test(view.getComputedStyle(scroller).overflowY)
-      )) {
-        scroller = scroller.parentElement;
-      }
-      if (scroller) {
-        const bounds = scroller.getBoundingClientRect();
-        scroller.scrollBy({ top: rect.top - bounds.top - (bounds.height - rect.height) / 2 });
+      if (timer !== undefined) return;
+      const element = reveal.target?.kind === "image" ? renderedReviewImage(surface, reveal.target)
+        : reveal.offset !== undefined ? surface.querySelector(`[data-t3-review-target="${reveal.offset}"]`) : undefined;
+      if (element) {
+        element.scrollIntoView({ block: "center" });
       } else {
-        target.scrollIntoView({ block: "center" });
+        const range = renderedReviewRanges(surface, [{ ...reveal, offset: 0 }]).get(0);
+        if (!range || !scrollReviewRange(range)) return;
+        flash = new view.Highlight(range);
+        flash.priority = 2;
+        registry.set("t3-markdown-review-reveal", flash);
       }
-
-      flash = new view.Highlight(range);
-      flash.priority = 2;
-      registry.set("t3-markdown-review-reveal", flash);
       observer.disconnect();
       timer = view.setTimeout(() => finishMarkdownReviewReveal(reveal), 1_600);
     };
@@ -244,15 +266,35 @@ export function MarkdownReview({
     return true;
   }
 
-  function revealSuggestion(entry: ReviewEntry) {
-    const target = surface?.querySelector(`[data-t3-review-target="${entry.offset}"]`);
-    if (target && entry.suggestion) {
-      target.scrollIntoView({ block: "center" });
+  function passageStatus(entry: ReviewEntry, quote: string): PassageStatus {
+    if (entry.offset >= 0 && entry.anchor) return "linked";
+    const anchor = entry.local?.target;
+    if (anchor?.kind === "image") {
+      if (surface && renderedReviewImage(surface, anchor)) return "linked";
+      const matches = renderedPassages?.images.filter((image) => image === anchor.text).length ?? 0;
+      return matches === 1 ? "linked" : matches > 1 ? "ambiguous" : "missing";
+    }
+    return renderedReviewLocation(renderedPassages?.text ?? source, quote, anchor);
+  }
+
+  function revealPassage(entry: ReviewEntry, quote: string) {
+    const resolved = isResolvedDiscussion(entry);
+    const anchor = entry.local?.target;
+    const markOffset = !resolved && entry.offset >= 0 ? entry.offset : undefined;
+    const element = markOffset !== undefined ? surface?.querySelector(`[data-t3-review-target="${markOffset}"]`)
+      : surface && anchor?.kind === "image" ? renderedReviewImage(surface, anchor) : undefined;
+    if (element) {
+      element.scrollIntoView({ block: "center" });
       return;
     }
-    const diff = reviewDiffForMark(entry.suggestion);
-    const quote = diff?.after || diff?.before;
-    if (quote) onRevealQuote?.(quote);
+    const range = renderedRanges.current.get(entry.offset);
+    if (range && scrollReviewRange(range)) return;
+    if (quote) onRevealQuote?.(quote, {
+      ...(markOffset !== undefined ? { offset: markOffset } : {}),
+      ...(anchor ? { target: anchor } : {}),
+      ...(renderedPassages && renderedReviewLocation(renderedPassages.text, quote) === "ambiguous"
+        ? { matchContext: true } : {}),
+    });
   }
 
   function localDiscussion(
@@ -451,6 +493,10 @@ export function MarkdownReview({
     }
 
     const archive = diff !== undefined || replies.length > 0;
+    const fileEnd = fileEntry?.comments.at(-1)?.end;
+    const removedMarkup = action === "resolve" && fileEntry && fileEnd !== undefined && next !== undefined
+      ? source.slice(fileEntry.offset, fileEnd)
+      : undefined;
     let localChange: ReviewChange["local"];
     if (fileEntry && next === undefined) {
       const dismissal = localDiscussion(entry, quote, undefined);
@@ -471,13 +517,15 @@ export function MarkdownReview({
         ? sourceAnchor(next, entry.offset, entry.offset + archivedQuote.length, "text")
         : entry.local?.target?.kind === "mark" ? undefined : entry.local?.target;
       const archived: LocalDiscussion = {
-        id: thread.id,
+        ...thread,
         quote: archivedQuote,
         comments: replies,
         resolved: true,
+        ...(removedMarkup && fileEntry?.anchor?.kind === "highlight" ? { fileMarkup: removedMarkup } : {}),
         ...(diff ? { proposal: { ...diff, outcome: action === "accept" ? "accepted" : "rejected" } } : {}),
-        ...(anchor ? { target: anchor } : {}),
       };
+      if (anchor) archived.target = anchor;
+      else delete archived.target;
       localChange = { id: thread.id, before: entry.local, after: archived };
     } else if (entry.local) {
       localChange = { id: entry.local.id, before: entry.local, after: undefined };
@@ -514,24 +562,20 @@ export function MarkdownReview({
         ]),
       });
       if (id) change.citationId = id;
-    } else if (action === "resolve" && gitCheckpoints && fileEntry && next !== undefined) {
-      const end = fileEntry.comments.at(-1)?.end;
-      if (end !== undefined) {
-        const startLine = lineAt(source, fileEntry.offset);
-        const id = onCite({
-          label: "Resolved discussion",
-          decision: true,
-          savedToFile: true,
-          quote,
-          startLine,
-          endLine: lineAt(source, end - 1),
-          text: formatReviewCitation([
-            { author: "Review decision", text: `Resolved discussion.\n\nCriticMarkup before the decision:\n${source.slice(fileEntry.offset, end)}` },
-            ...replies,
-          ]),
-        });
-        if (id) change.citationId = id;
-      }
+    } else if (gitCheckpoints && removedMarkup && fileEntry && fileEnd !== undefined) {
+      const id = onCite({
+        label: "Resolved discussion",
+        decision: true,
+        savedToFile: true,
+        quote,
+        startLine: lineAt(source, fileEntry.offset),
+        endLine: lineAt(source, fileEnd - 1),
+        text: formatReviewCitation([
+          { author: "Review decision", text: `Resolved discussion.\n\nCriticMarkup before the decision:\n${removedMarkup}` },
+          ...replies,
+        ]),
+      });
+      if (id) change.citationId = id;
     }
 
     setUndo(change);
@@ -541,14 +585,49 @@ export function MarkdownReview({
 
   function reopen(entry: ReviewEntry) {
     const thread = entry.local;
-    if (!thread || !replaceDiscussion(thread.id, thread, { ...thread, resolved: false })) {
+    if (!thread) return;
+    const markup = archivedReviewCommentMarkup(thread, decisionCitations);
+    const restored = !readOnly && markup ? restoreCommentThread(source, marks, thread, markup) : undefined;
+    const comments = restored ? thread.comments.filter(({ id }) => !id.startsWith("source-")) : thread.comments;
+    const after = { ...thread, resolved: false, comments };
+    if (restored && markup) {
+      const first = parseMarks(markup)[0]!;
+      after.target = sourceAnchor(restored.source, restored.offset, restored.offset + first.end, "mark");
+    }
+    const change: ReviewChange = {
+      offset: entry.offset,
+      local: { id: thread.id, before: thread, after: !restored || comments.length ? after : undefined },
+      ...(restored ? { file: { before: source, after: restored.source } } : {}),
+    };
+    if (!applyChange(change)) {
       setStatus("This discussion changed. Try reopening it again.");
       return;
     }
-    const current = readLocalStorageValue(historyKey, emptyHistory, historySchema);
-    const reopened = withLocalDiscussions(source, marks, fileEntries, current).entries
-      .find((item) => item.local?.id === thread.id);
-    if (reopened) focusReview(reopened.offset);
+    if (restored && markup) {
+      if (gitCheckpoints) {
+        const id = onCite({
+          label: "Reopened discussion",
+          decision: true,
+          savedToFile: true,
+          quote: thread.quote,
+          startLine: lineAt(restored.source, restored.offset),
+          endLine: lineAt(restored.source, restored.offset + markup.length - 1),
+          text: formatReviewCitation([
+            { author: "Review decision", text: `Reopened discussion.\n\nCriticMarkup restored:\n${markup}` },
+            ...discussionComments(entry),
+          ]),
+        });
+        if (id) change.citationId = id;
+      }
+      focusReview(restored.offset);
+    } else {
+      const current = readLocalStorageValue(historyKey, emptyHistory, historySchema);
+      const reopened = withLocalDiscussions(source, marks, fileEntries, current).entries
+        .find((item) => item.local?.id === thread.id);
+      if (reopened) focusReview(reopened.offset);
+    }
+    setStatus("");
+    setUndo(change);
   }
 
   function undoAction() {
@@ -560,7 +639,12 @@ export function MarkdownReview({
     setStatus(undo.file ? "Review action undone. File save queued." : "Review action undone.");
     if (undo.citationId) onRemoveCitation?.(undo.citationId);
     setUndo(undefined);
-    focusReview(undo.offset);
+    if (undo.local?.before?.resolved) {
+      setHistoryTab("resolved");
+      setSelectedReview(undefined);
+    } else {
+      focusReview(undo.offset);
+    }
   }
 
   return (
@@ -665,26 +749,36 @@ export function MarkdownReview({
                   {historyTab === "open" ? (
                     openEntries.length === 0
                       ? <p className="text-sm text-muted-foreground">No comments or suggested edits.</p>
-                      : openEntries.map((entry, index) => (
-                        <ReviewCard
-                          key={entry.offset < 0 ? entry.local?.id : entry.offset}
-                          entry={entry}
-                          number={index + 1}
-                          source={source}
-                          selected={selectedReview?.offset === entry.offset}
-                          onPost={(quote, text, source) => postComment({ entry, quote, text, source })}
-                          onAction={(action) => reviewAction(entry, action)}
-                          onReveal={() => revealSuggestion(entry)}
-                        />
-                      ))
+                      : openEntries.map((entry, index) => {
+                        const diff = reviewDiffForMark(entry.suggestion);
+                        const quote = diff?.after || diff?.before || entry.anchor?.text || entry.local?.quote || "";
+                        return (
+                          <ReviewCard
+                            key={entry.offset < 0 ? entry.local?.id : entry.offset}
+                            entry={entry}
+                            number={index + 1}
+                            source={source}
+                            selected={selectedReview?.offset === entry.offset}
+                            onPost={(quote, text, source) => postComment({ entry, quote, text, source })}
+                            onAction={(action) => reviewAction(entry, action)}
+                            passage={passageStatus(entry, quote)}
+                            onReveal={() => revealPassage(entry, quote)}
+                          />
+                        );
+                      })
                   ) : (
                     archivedEntries.length === 0
                       ? <p className="text-sm text-muted-foreground">No resolved discussions.</p>
-                      : archivedEntries.map((entry) => entry.local && (
-                        <ArchivedReviewCard key={entry.local.id} entry={entry} thread={entry.local}
-                          decisions={decisionCitations} onRevealQuote={onRevealQuote}
-                          onReopen={() => reopen(entry)} />
-                      ))
+                      : archivedEntries.map((entry) => {
+                        if (!entry.local) return null;
+                        const proposal = archivedReviewProposal(entry.local, decisionCitations);
+                        const quote = proposal ? (proposal.outcome === "accepted" ? proposal.after : proposal.before) : entry.local.quote;
+                        return (
+                          <ArchivedReviewCard key={entry.local.id} entry={entry} thread={entry.local}
+                            proposal={proposal} passage={passageStatus(entry, quote)}
+                            onReveal={() => revealPassage(entry, quote)} onReopen={() => reopen(entry)} />
+                        );
+                      })
                   )}
                 </div>
               </div>
@@ -696,30 +790,39 @@ export function MarkdownReview({
   );
 }
 
+type PassageStatus = "linked" | "missing" | "ambiguous";
+
+function ReviewPassageStatus({ passage, image }: { passage: PassageStatus; image: boolean }) {
+  if (passage === "linked") return null;
+  return <p className="text-xs text-muted-foreground">
+    {passage === "ambiguous" ? "Passage couldn’t be located uniquely" : image ? "Image no longer found" : "Text no longer found"}
+  </p>;
+}
+
 function ArchivedReviewCard({
-  entry, thread, decisions, onRevealQuote, onReopen,
+  entry, thread, proposal, passage, onReveal, onReopen,
 }: {
   entry: ReviewEntry;
   thread: LocalDiscussion;
-  decisions: readonly string[];
-  onRevealQuote: ((quote: string) => void) | undefined;
+  proposal: LocalDiscussion["proposal"];
+  passage: PassageStatus;
+  onReveal: () => void;
   onReopen: () => void;
 }) {
-  const proposal = archivedReviewProposal(thread, decisions);
-  const remaining = proposal?.outcome === "accepted" ? proposal.after : proposal?.before;
-  const title = proposal?.outcome === "accepted" ? "Accepted suggestion" : "Rejected suggestion";
+  const title = !proposal ? "Resolved discussion" : proposal.outcome === "accepted" ? "Accepted suggestion" : "Rejected suggestion";
   return (
     <article className="space-y-3 rounded-lg border border-border bg-background p-3 text-sm">
       <div className="flex items-center justify-between gap-1">
-        {proposal && <h3 className="text-xs font-medium">
-          {remaining && onRevealQuote ? (
-            <button type="button" className="cursor-pointer hover:underline" onClick={() => onRevealQuote(remaining)}>
+        <h3 className="text-xs font-medium">
+          {passage === "linked" ? (
+            <button type="button" className="cursor-pointer hover:underline" onClick={onReveal}>
               {title}
             </button>
           ) : title}
-        </h3>}
+        </h3>
         <Button size="xs" className="ml-auto" variant="outline" onClick={onReopen}>Reopen discussion</Button>
       </div>
+      <ReviewPassageStatus passage={passage} image={thread.target?.kind === "image"} />
       {proposal ? (
         <ReviewQuote><ReviewInlineDiff {...proposal} /></ReviewQuote>
       ) : thread.quote && <ReviewQuote>{thread.quote}</ReviewQuote>}
@@ -741,6 +844,7 @@ function ReviewCard({
   selected,
   onPost,
   onAction,
+  passage,
   onReveal,
 }: {
   entry: ReviewEntry;
@@ -749,6 +853,7 @@ function ReviewCard({
   selected: boolean;
   onPost: (quote: string, text: string, expected: string) => string | undefined;
   onAction: (action: ReviewAction) => void;
+  passage: PassageStatus;
   onReveal: () => void;
 }) {
   const [draft, setDraft] = useState<{ text: string; source: string }>();
@@ -778,7 +883,7 @@ function ReviewCard({
     >
       <div className="flex flex-wrap items-center justify-between gap-1">
         <h3 className="text-xs font-medium">
-          {suggestion ? (
+          {passage === "linked" ? (
             <button type="button" className="cursor-pointer hover:underline" onClick={onReveal}>{label}</button>
           ) : label}
         </h3>
@@ -797,9 +902,7 @@ function ReviewCard({
           </Button>
         )}
       </div>
-      {line === undefined && (local?.target?.kind === "text" || local?.target?.kind === "mark") && (
-        <p className="text-xs text-muted-foreground">Passage changed or moved.</p>
-      )}
+      <ReviewPassageStatus passage={passage} image={local?.target?.kind === "image"} />
       {!suggestion && (anchor || local) && (
         <ReviewQuote>{quote}</ReviewQuote>
       )}
