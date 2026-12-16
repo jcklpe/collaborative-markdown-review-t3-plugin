@@ -172,9 +172,20 @@ export function splitReviewCitation(text: string): {
 
 export function markdownReviewFilePath(sectionId: string, filePath: string): string {
   for (const prefix of [savedReviewSectionPrefix, reviewDecisionSectionPrefix, markdownReviewSectionPrefix]) {
-    if (sectionId.startsWith(prefix)) return sectionId.slice(prefix.length) || filePath;
+    if (sectionId.startsWith(prefix)) return currentMarkdownReviewPath(sectionId.slice(prefix.length) || filePath);
   }
   return filePath;
+}
+
+const oldPluginPath = "/my-t3-custom-frontend/vendor/markdown-editing-t3-plugin/";
+const newPluginPath = "/my-t3-custom-frontend/plugins/collaborative-markdown-review-t3-plugin/";
+
+export function currentMarkdownReviewPath(path: string): string {
+  return path.replace(oldPluginPath, newPluginPath);
+}
+
+export function previousMarkdownReviewPath(path: string): string {
+  return path.replace(newPluginPath, oldPluginPath);
 }
 
 export function markdownReviewLabel(sectionTitle: string, rangeLabel: string): string {

@@ -1,8 +1,8 @@
-# <img src="docs/media/markdown-review-brandmark.png" alt="Collaborative Markdown Review brandmark" width="220"> Collaborative Markdown Review for T3 Code
+# <img src="docs/media/markdown-review-brandmark.png" alt="Collaborative Markdown Review brandmark" width="220"> Collaborative Markdown Review
 
-Read a Markdown draft, discuss individual passages with your agent, and accept or reject suggested edits without leaving T3 Code. When you post a comment, T3 adds the passage and your reply to the chat draft so the agent knows exactly what you mean.
+Collaborative Markdown Review is a plugin for custom T3 Code frontends that adds passage comments and suggested edits to the Markdown preview. When you post a comment, T3 adds the passage and your reply to the chat draft so the agent knows exactly what you mean.
 
-https://github.com/user-attachments/assets/337083b6-bae9-4fe2-a6d7-0f386d8239c3
+[![Demo of accepting and rejecting suggestions and attaching a comment to chat](docs/media/markdown-review-demo.webp)](docs/media/markdown-review-demo.mp4?raw=1)
 
 ## Review a document
 1. Open a Markdown file in T3’s rendered preview. Click a suggested edit or a highlighted passage to open its thread in the **Review** sidebar.
@@ -26,11 +26,13 @@ By default, a discussion whose passage disappears moves to **Resolved** with its
 
 With **Git tracked changes** enabled, posting, resolving, or reopening a file-backed discussion adds a citation describing the change. Sending that citation asks the agent to record the change in a local, file-scoped commit. A resolve followed by a reopen can leave no working-tree diff if both happen before a checkpoint. The agent reports the commit SHA or explains why it skipped the checkpoint. The toggle works independently of the **Resolved** tab.
 
+To commit Resolve and Reopen automatically, opt in under **Settings → General → Collaborative Markdown Review**. T3 checks that the local Git checkout starts clean, waits for the file save, and verifies that the only change is the expected Markdown edit. If it sees other changes or Git cannot commit, it keeps the citation in the chat draft. Undo after an automatic commit edits the file normally and leaves the commit in history.
+
 ## Add the Collaborative Markdown Review plugin to your T3 frontend
 Open your custom frontend repository and copy this prompt into your agent:
 
 ```text
-Add Collaborative Markdown Review to this T3 custom frontend. Add the plugin at https://github.com/jcklpe/collaborative-markdown-review.git as a Git submodule under plugins/collaborative-markdown-review. Initialize the submodule for fresh checkouts and pin its commit in this repository.
+Add Collaborative Markdown Review to this T3 custom frontend. Add the plugin at https://github.com/jcklpe/collaborative-markdown-review-t3-plugin.git as a Git submodule under plugins/collaborative-markdown-review-t3-plugin. Initialize the submodule for fresh checkouts and pin its commit in this repository.
 
 Wire the submodule's apply.sh into the existing build. Run it against fresh T3 source after the frontend's own patches and before compiling the web frontend. Use the exact version from About T3 Code, including any nightly suffix.
 

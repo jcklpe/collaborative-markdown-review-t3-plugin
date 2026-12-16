@@ -11,7 +11,7 @@ Let readers select a passage in T3's rendered Markdown preview, comment on it, a
 - Render insertions, deletions, replacements, highlights, and anchored comment threads. Check the attributed marks, adjacent replies, and suggestion rationales against the [Obsidian Track Changes dialect](https://github.com/philphilphil/obsidian-track-changes/blob/main/docs/SKILL.md). Accept and Reject resolve suggestions from the T3 preview.
 
 ## Distribution boundary
-People should be able to install markdown-editing-t3-plugin on a compatible T3 release without installing this personal frontend, Fleet, the usage rings, or the personal theme. This repository owns the review implementation, T3 adapter, fixtures, and build and install instructions for a stock T3 release. Personal frontend bundles can consume a pinned revision as a Git submodule.
+People should be able to install Collaborative Markdown Review on a compatible T3 release without installing this personal frontend, Fleet, the usage rings, or the personal theme. This repository owns the review implementation, T3 adapter, fixtures, and build and install instructions for a stock T3 release. Personal frontend bundles can consume a pinned revision as a Git submodule.
 
 Keep CriticMarkup parsing, source ranges, and thread behavior independent of T3-specific rendering and composer bindings. Start by checking which citation and file-write interfaces the installed release exposes. Prefer reusing T3's existing components and message format where they support document targets. Preserve a readable quote and comment in agent-visible messages if a document citation needs its own UI representation.
 

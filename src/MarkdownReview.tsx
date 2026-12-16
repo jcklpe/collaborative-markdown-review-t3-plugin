@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { CheckIcon } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { readLocalStorageValue, useLocalStorage } from "~/hooks/useLocalStorage";
+import { readLocalStorageValue, useLocalStorage, writeLocalStorageValue } from "~/hooks/useLocalStorage";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import {
@@ -31,7 +31,8 @@ import { ReviewInlineDiff, ReviewMessage, ReviewQuote, ReviewTimestamp } from ".
 import { archivedReviewCommentMarkup, archivedReviewProposal, formatReviewCitation, suggestedChangeCitationAuthor } from "./markdownReviewCitation";
 import { renderedReviewImage, renderedReviewLocation, renderedReviewRanges } from "./markdownReviewRenderedSelection";
 import { finishMarkdownReviewReveal, type MarkdownReviewReveal, type MarkdownReviewTarget } from "./markdownReviewReveal";
-import { useAutoArchiveDetachedReviews, useReviewAuthor, useReviewGitCheckpoints } from "./markdownReviewPreferences";
+import { useAutoArchiveDetachedReviews, useReviewAuthor, useReviewAutoCommit, useReviewGitCheckpoints } from "./markdownReviewPreferences";
+import type { ReviewCommitRequest } from "./markdownReviewAutoCommit";
 import "./markdownReview.css";
 
 type Citation = {
@@ -47,6 +48,7 @@ type ReviewAction = "accept" | "reject" | "resolve";
 type ReviewChange = {
   offset: number;
   citationId?: string;
+  commitSubject?: ReviewCommitRequest["subject"];
   file?: { before: string; after: string };
   local?: { id: string; before: LocalDiscussion | undefined; after: LocalDiscussion | undefined };
 };
@@ -106,6 +108,7 @@ function scrollReviewRange(range: Range): boolean {
 export function MarkdownReview({
   source,
   documentId,
+  legacyDocumentId,
   readOnly,
   onSave,
   onCite,
@@ -118,8 +121,9 @@ export function MarkdownReview({
 }: {
   source: string;
   documentId: string;
+  legacyDocumentId?: string;
   readOnly: boolean;
-  onSave: (expected: string, next: string) => boolean;
+  onSave: (expected: string, next: string, request?: ReviewCommitRequest) => boolean;
   onCite: (citation: Citation) => string | void;
   onRemoveCitation?: (id: string) => void;
   reveal?: MarkdownReviewReveal | null;
@@ -137,11 +141,25 @@ export function MarkdownReview({
   const [author] = useReviewAuthor();
   const [autoArchiveDetached] = useAutoArchiveDetachedReviews();
   const [gitCheckpoints, setGitCheckpoints] = useReviewGitCheckpoints();
+  const [autoCommit] = useReviewAutoCommit();
+  const latestCommit = useRef<ReviewChange | undefined>(undefined);
   const [undo, setUndo] = useState<ReviewChange>();
   const [status, setStatus] = useState("");
   const [surface, setSurface] = useState<HTMLDivElement | null>(null);
   const historyKey = `markdownEditingT3Plugin.history.v1:${documentId}`;
   const [history, setHistory] = useLocalStorage(historyKey, emptyHistory, historySchema);
+  useLayoutEffect(() => {
+    if (!legacyDocumentId) return;
+    const migratedKey = `${historyKey}:migrated`;
+    if (readLocalStorageValue(migratedKey, false, Schema.Boolean)) return;
+    const legacy = readLocalStorageValue(`markdownEditingT3Plugin.history.v1:${legacyDocumentId}`, emptyHistory, historySchema);
+    if (!legacy.length) return;
+    writeLocalStorageValue(historyKey, (current) => {
+      const existing = new Set(current.map(({ id }) => id));
+      return [...current, ...legacy.filter(({ id }) => !existing.has(id))];
+    }, emptyHistory, historySchema);
+    writeLocalStorageValue(migratedKey, true, false, Schema.Boolean);
+  }, [historyKey, legacyDocumentId]);
   const marks = useMemo(() => parseMarks(source), [source]);
   const fileEntries = useMemo(() => reviewEntries(source, marks), [source, marks]);
   const review = useMemo(
@@ -522,7 +540,18 @@ export function MarkdownReview({
     const { file, local } = change;
     if (file && (readOnly || source !== file[from])) return false;
     if (local && !replaceDiscussion(local.id, local[from], local[to])) return false;
-    if (file && !onSave(file[from], file[to])) {
+    const subject = !reverse && change.commitSubject;
+    if (subject) latestCommit.current = change;
+    const request: ReviewCommitRequest | undefined = subject ? {
+      subject,
+      complete: (sha) => {
+        if (sha && change.citationId) onRemoveCitation?.(change.citationId);
+        if (latestCommit.current === change) {
+          setStatus(sha ? `Review committed as ${sha.slice(0, 8)}.` : "Automatic Git commit skipped. Citation kept in the draft.");
+        }
+      },
+    } : undefined;
+    if (file && !onSave(file[from], file[to], request)) {
       if (local) replaceDiscussion(local.id, local[to], local[from]);
       return false;
     }
@@ -594,6 +623,7 @@ export function MarkdownReview({
 
     const change: ReviewChange = {
       offset: entry.offset,
+      ...(autoCommit && removedMarkup ? { commitSubject: "Resolve Markdown discussion" } : {}),
       ...(next !== undefined ? { file: { before: source, after: next } } : {}),
       ...(localChange ? { local: localChange } : {}),
     };
@@ -623,7 +653,7 @@ export function MarkdownReview({
         ]),
       });
       if (id) change.citationId = id;
-    } else if (gitCheckpoints && removedMarkup && fileEntry && fileEnd !== undefined) {
+    } else if ((gitCheckpoints || autoCommit) && removedMarkup && fileEntry && fileEnd !== undefined) {
       const id = onCite({
         label: "Resolved discussion",
         decision: true,
@@ -641,7 +671,7 @@ export function MarkdownReview({
 
     setUndo(change);
     setSelectedReview(undefined);
-    setStatus("");
+    setStatus(change.commitSubject ? "Saving review for Git…" : "");
   }
 
   function reopen(entry: ReviewEntry, quote: string) {
@@ -657,6 +687,7 @@ export function MarkdownReview({
     }
     const change: ReviewChange = {
       offset: entry.offset,
+      ...(autoCommit && restored ? { commitSubject: "Reopen Markdown discussion" } : {}),
       local: { id: thread.id, before: thread, after: !restored || comments.length ? after : undefined },
       ...(restored ? { file: { before: source, after: restored.source } } : {}),
     };
@@ -665,7 +696,7 @@ export function MarkdownReview({
       return;
     }
     if (restored && markup) {
-      if (gitCheckpoints) {
+      if (gitCheckpoints || autoCommit) {
         const id = onCite({
           label: "Reopened discussion",
           decision: true,
@@ -687,7 +718,7 @@ export function MarkdownReview({
         .find((item) => item.local?.id === thread.id);
       if (reopened) focusReview(reopened.offset);
     }
-    setStatus("");
+    setStatus(change.commitSubject ? "Saving review for Git…" : "");
     setUndo(change);
   }
 
@@ -699,6 +730,7 @@ export function MarkdownReview({
     }
     setStatus(undo.file ? "Review action undone. File save queued." : "Review action undone.");
     if (undo.citationId) onRemoveCitation?.(undo.citationId);
+    if (latestCommit.current === undo) latestCommit.current = undefined;
     setUndo(undefined);
     if (undo.local?.before?.resolved) {
       setHistoryTab("resolved");

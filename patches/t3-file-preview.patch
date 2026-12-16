@@ -290,7 +290,7 @@ index 813cd375..0a3c1501 100644
          "relative flex min-h-0 min-w-0 shrink-0 bg-background",
          resizable ? "border-l border-border/60" : "flex-1",
 diff --git a/apps/web/src/components/files/FilePreviewPanel.tsx b/apps/web/src/components/files/FilePreviewPanel.tsx
-index 01001d15..7bbdd7b5 100644
+index 01001d15..d1acc61b 100644
 --- a/apps/web/src/components/files/FilePreviewPanel.tsx
 +++ b/apps/web/src/components/files/FilePreviewPanel.tsx
 @@ -56,8 +56,10 @@ import {
@@ -314,7 +314,7 @@ index 01001d15..7bbdd7b5 100644
  import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
  import { ScrollArea } from "~/components/ui/scroll-area";
  import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-@@ -109,7 +112,16 @@ import FileBrowserPanel from "./FileBrowserPanel";
+@@ -109,7 +112,20 @@ import FileBrowserPanel from "./FileBrowserPanel";
  import { FileExplorerPane } from "./FileExplorerPane";
  import { FileBreadcrumbs } from "./FileBreadcrumbs";
  import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
@@ -322,8 +322,12 @@ index 01001d15..7bbdd7b5 100644
 +import { ChunkedMarkdown, renderedMarkdownText } from "./ChunkedMarkdown";
 +import { fileMarkdownBaseDir } from "./FileMarkdownPreview";
 +import { MarkdownReview } from "./MarkdownReview";
++import type { ReviewCommitRequest } from "./markdownReviewAutoCommit";
++import { saveReviewWithGit } from "./markdownReviewAutoCommitHost";
 +import { markdownReviewRevealKey, requestMarkdownReviewReveal, useMarkdownReviewReveal, type MarkdownReviewReveal } from "./markdownReviewReveal";
 +import {
++  currentMarkdownReviewPath,
++  previousMarkdownReviewPath,
 +  markdownReviewSectionPrefix,
 +  renderedReviewSelection,
 +  reviewDecisionSectionPrefix,
@@ -332,7 +336,15 @@ index 01001d15..7bbdd7b5 100644
  import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
  import { splitMarkdown } from "@t3tools/shared/markdownChunks";
  import {
-@@ -1250,14 +1262,16 @@ function RenderedMarkdownSurface({
+@@ -150,6 +166,7 @@ import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
+ import {
+   getOptimisticProjectFileQueryData,
+   getProjectFileContents,
++  getUnsavedProjectFileQueryData,
+   getProjectFileQueryAtom,
+   setProjectFileQueryData,
+   useProjectFileQuery,
+@@ -1250,14 +1267,16 @@ function RenderedMarkdownSurface({
    cwd,
    relativePath,
    contents,
@@ -350,7 +362,7 @@ index 01001d15..7bbdd7b5 100644
    | "revealLine"
    | "revealRequestId"
    | "wordWrap"
-@@ -1266,30 +1280,150 @@ function RenderedMarkdownSurface({
+@@ -1266,30 +1285,159 @@ function RenderedMarkdownSurface({
  > & {
    threadRef: ScopedThreadRef;
    readOnly: boolean;
@@ -432,24 +444,31 @@ index 01001d15..7bbdd7b5 100644
 +  );
 +  const decisionSectionId = reviewDecisionSectionPrefix + absolutePath;
 +  const decisionCitations = useMemo(() => [
-+    ...draftComments.filter((comment) => comment.sectionId === decisionSectionId).map(({ text }) => text),
++    ...draftComments.filter((comment) => currentMarkdownReviewPath(comment.sectionId) === decisionSectionId).map(({ text }) => text),
 +    ...(messages ?? []).flatMap((message) => (message.context?.records ?? []).flatMap((record) =>
-+      record.kind === "review-comment" && "sectionId" in record && record.sectionId === decisionSectionId
++      record.kind === "review-comment" && "sectionId" in record && currentMarkdownReviewPath(record.sectionId) === decisionSectionId
 +        ? [record.text]
 +        : [],
 +    )),
 +  ], [draftComments, messages, decisionSectionId]);
 +
-+  function saveReview(expected: string, next: string) {
++  function saveReview(expected: string, next: string, request?: ReviewCommitRequest) {
 +    if (!writable) return false;
 +    const { cwd, relativePath } = saveTarget;
 +    const current = getProjectFileContents(environmentId, cwd, relativePath) ?? reviewSource;
 +    if (current !== expected) return false;
++    const alreadyPending = getUnsavedProjectFileQueryData(environmentId, cwd, relativePath) !== null;
 +    setProjectFileQueryData(environmentId, cwd, relativePath, next);
-+    changeFileSaveSession(saveTarget, next);
++    if (request && localHost && !alreadyPending) {
++      void saveReviewWithGit(saveTarget, fileMarkdownBaseDir(cwd, relativePath), absolutePath, expected, next, request, onReviewPending)
++        .catch(() => { /* The save session and citation report failures. */ });
++    } else {
++      changeFileSaveSession(saveTarget, next);
++      if (request) queueMicrotask(() => request.complete());
++    }
 +    return true;
 +  }
-+
+
 +  const onTaskListChange = writable
 +    ? ({ markerOffset, checked }: { readonly markerOffset: number; readonly checked: boolean }) => {
 +        const current =
@@ -459,7 +478,8 @@ index 01001d15..7bbdd7b5 100644
 +        if (next !== current) saveReview(current, next);
 +      }
 +    : undefined;
-
++
++  const legacyPath = previousMarkdownReviewPath(absolutePath);
    return (
 -    <ChunkedMarkdown
 -      {...splitMarkdown(contents, undefined, { math, mathHtmlBlocks: true })}
@@ -471,6 +491,7 @@ index 01001d15..7bbdd7b5 100644
 +    <MarkdownReview
 +      source={reviewSource}
 +      documentId={JSON.stringify([environmentId, absolutePath])}
++      {...(legacyPath !== absolutePath ? { legacyDocumentId: JSON.stringify([environmentId, legacyPath]) } : {})}
 +      reveal={reviewReveal}
 +      onRevealQuote={(quote, target) => requestMarkdownReviewReveal(threadRef, absolutePath, cwd, quote, target)}
 +      getRenderedPassages={getRenderedPassages}
@@ -520,7 +541,7 @@ index 01001d15..7bbdd7b5 100644
      />
    );
  }
-@@ -1470,6 +1604,12 @@ function FilePreviewPanelContent({
+@@ -1470,6 +1618,12 @@ function FilePreviewPanelContent({
      revealLine === null ||
      (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
    const markdownRenderable = isMarkdown && (file.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
@@ -533,7 +554,7 @@ index 01001d15..7bbdd7b5 100644
    const renderMarkdown = markdownRenderable && renderMarkdownPreferred && revealHandled;
    const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
    const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
-@@ -2024,7 +2164,10 @@ function FilePreviewPanelContent({
+@@ -2024,7 +2178,10 @@ function FilePreviewPanelContent({
                  cwd={cwd}
                  relativePath={relativePath}
                  threadRef={threadRef}
@@ -544,28 +565,44 @@ index 01001d15..7bbdd7b5 100644
                  // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
                  workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
                  readOnly={
+diff --git a/apps/web/src/components/files/fileSaveSessions.ts b/apps/web/src/components/files/fileSaveSessions.ts
+index 8d3c5747..ec436df9 100644
+--- a/apps/web/src/components/files/fileSaveSessions.ts
++++ b/apps/web/src/components/files/fileSaveSessions.ts
+@@ -209,6 +209,10 @@ const fileSaveSessions = createFileSaveSessions({
+     getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? null,
+ });
+
++export function holdFileSaveSession(target: FileSaveTarget, onPendingChange: FilePendingListener): () => void {
++  return fileSaveSessions.acquire(target, onPendingChange);
++}
++
+ /** Holds the file's save session while the surface is mounted; the last surface to leave flushes. */
+ export function useFileSaveSession(
+   { environmentId, cwd, relativePath }: FileSaveTarget,
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index f6fa7382..987d337e 100644
+index f6fa7382..03c90951 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
 +++ b/apps/web/src/components/settings/SettingsPanels.tsx
 @@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
  import { m as resolveMessage } from "~/i18n/messages";
  import { useAtomValue } from "@effect/atom-react";
  import { NotificationSettings } from "./NotificationSettings";
-+import { useAutoArchiveDetachedReviews, useReviewAuthor } from "../files/markdownReviewPreferences";
++import { useAutoArchiveDetachedReviews, useReviewAuthor, useReviewAutoCommit } from "../files/markdownReviewPreferences";
  import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
  import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
  import { PRIVACY_POLICY_URL } from "../../legalLinks";
-@@ -879,6 +880,8 @@ export function GeneralSettingsPanel() {
+@@ -879,6 +880,9 @@ export function GeneralSettingsPanel() {
    const setting = useSearchableSetting();
    const settings = useScopedSettings();
    const updateSettings = useUpdateScopedSettings();
 +  const [reviewAuthor, setReviewAuthor] = useReviewAuthor();
 +  const [autoArchiveDetached, setAutoArchiveDetached] = useAutoArchiveDetachedReviews();
++  const [autoReviewCommit, setAutoReviewCommit] = useReviewAutoCommit();
    const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
      readLastEnabledProjectGroupingMode(),
    );
-@@ -888,6 +891,36 @@ export function GeneralSettingsPanel() {
+@@ -888,6 +892,48 @@ export function GeneralSettingsPanel() {
 
    return (
      <SettingsPageContainer>
@@ -597,13 +634,25 @@ index f6fa7382..987d337e 100644
 +            />
 +          }
 +        />
++        <SettingsRow
++          title={gt`Commit resolved and reopened reviews automatically`}
++          description={gt`Make a local commit when Resolve or Reopen is the only change in a clean Git checkout. Keep a chat citation when Git cannot commit it safely.`}
++          devicePreference
++          control={
++            <Switch
++              checked={autoReviewCommit}
++              onCheckedChange={setAutoReviewCommit}
++              aria-label={gt`Commit resolved and reopened reviews automatically`}
++            />
++          }
++        />
 +      </SettingsSection>
 +
        <SettingsSection id="notifications" title={gt`Notifications`}>
          <NotificationSettings />
          <SettingsRow
 diff --git a/apps/web/src/lib/composerContextRecords.ts b/apps/web/src/lib/composerContextRecords.ts
-index fe2cbba7..7fdf9648 100644
+index fe2cbba7..9667a2fa 100644
 --- a/apps/web/src/lib/composerContextRecords.ts
 +++ b/apps/web/src/lib/composerContextRecords.ts
 @@ -1,3 +1,14 @@
@@ -617,7 +666,7 @@ index fe2cbba7..7fdf9648 100644
 +  savedReviewSectionPrefix,
 +  withoutReviewCheckpoint,
 +} from "~/components/files/markdownReviewCitation";
-+import { readReviewGitCheckpoints } from "~/components/files/markdownReviewPreferences";
++import { readReviewAutoCommit, readReviewGitCheckpoints } from "~/components/files/markdownReviewPreferences";
  import {
    capitalizeTerm,
    sourceControlClients,
@@ -641,14 +690,18 @@ index fe2cbba7..7fdf9648 100644
      rangeLabel: comment.rangeLabel,
      text: clampContextText(comment.text, COMPOSER_CONTEXT_REVIEW_TEXT_MAX_CHARS),
      diff: clampContextText(comment.diff, COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS),
-@@ -635,9 +648,34 @@ export function buildMessageContext(input: {
+@@ -635,9 +648,38 @@ export function buildMessageContext(input: {
        attachment.type === "image" ? [attachment.id] : [],
      ),
    );
 +  const requestCheckpoints = readReviewGitCheckpoints();
++  const autoCommit = readReviewAutoCommit();
++  const isAutoCommitFallback = ({ sectionTitle }: { sectionTitle: string }) =>
++    autoCommit && (sectionTitle === "Resolved discussion" || sectionTitle === "Reopened discussion");
 +  const checkpointFiles = new Set<string>();
-+  const decisionFiles = new Set(input.reviewComments.flatMap(({ sectionId }) =>
-+    sectionId.startsWith(reviewDecisionSectionPrefix) ? [sectionId.slice(reviewDecisionSectionPrefix.length)] : [],
++  const decisionFiles = new Set(input.reviewComments.flatMap((comment) =>
++    comment.sectionId.startsWith(reviewDecisionSectionPrefix) && (requestCheckpoints || isAutoCommitFallback(comment))
++      ? [comment.sectionId.slice(reviewDecisionSectionPrefix.length)] : [],
 +  ));
 +  const reviewRecords = input.reviewComments.map((comment) => {
 +    const record = reviewCommentContextRecord(comment);
@@ -657,7 +710,7 @@ index fe2cbba7..7fdf9648 100644
 +    const path = record.sectionId.slice((decision ? reviewDecisionSectionPrefix : savedReviewSectionPrefix).length);
 +    // A queued message edited back into a draft may already contain an earlier request.
 +    const commentText = withoutReviewCheckpoint(record.text);
-+    if (!requestCheckpoints || checkpointFiles.has(path) || (!decision && decisionFiles.has(path))) {
++    if ((!requestCheckpoints && !isAutoCommitFallback(record)) || checkpointFiles.has(path) || (!decision && decisionFiles.has(path))) {
 +      return { ...record, text: commentText };
 +    }
 +    checkpointFiles.add(path);

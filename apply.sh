@@ -13,6 +13,8 @@ files=(
   criticMarkup.ts
   markdownReview.css
   markdownReviewCitation.ts
+  markdownReviewAutoCommit.ts
+  markdownReviewAutoCommitHost.ts
   markdownReviewPreferences.ts
   markdownReviewRenderedSelection.ts
   markdownReviewReveal.ts

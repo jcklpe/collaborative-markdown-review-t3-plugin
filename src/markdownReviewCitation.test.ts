@@ -4,8 +4,10 @@ import {
   archivedReviewProposal,
   formatReviewCitation,
   isMarkdownReviewCitation,
+  markdownReviewFilePath,
   markdownReviewRange,
   markdownReviewSectionPrefix,
+  previousMarkdownReviewPath,
   renderedReviewSelection,
   reviewAuthorGuidance,
   reviewCheckpointRequest,
@@ -13,6 +15,15 @@ import {
   splitReviewCitation,
   withoutReviewCheckpoint,
 } from "./markdownReviewCitation.ts";
+
+test("existing citations follow Markdown Review into the plugins folder", () => {
+  const previous = "/checkout/my-t3-custom-frontend/vendor/markdown-editing-t3-plugin/README.md";
+  const current = "/checkout/my-t3-custom-frontend/plugins/collaborative-markdown-review-t3-plugin/README.md";
+  assert.equal(markdownReviewFilePath(markdownReviewSectionPrefix + previous, "README.md"), current);
+  assert.equal(previousMarkdownReviewPath(current), previous);
+  const independent = "/checkout/another-frontend/vendor/markdown-editing-t3-plugin/README.md";
+  assert.equal(markdownReviewFilePath(markdownReviewSectionPrefix + independent, "README.md"), independent);
+});
 
 test("a citation keeps attributed replies and their paragraphs separate from agent instructions", () => {
   const comments = [
